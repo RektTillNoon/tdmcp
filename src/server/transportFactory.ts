@@ -1,0 +1,238 @@
+import { randomUUID } from "node:crypto";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { type TdEvent, TdEventStream } from "../td-client/eventStream.js";
+import { type TdmcpConfig, tdBaseUrl } from "../utils/config.js";
+import type { Logger } from "../utils/logger.js";
+
+/** A running transport plus a way to shut it down cleanly. */
+export interface TransportHandle {
+  close: () => Promise<void>;
+}
+
+const MCP_PATH = "/mcp";
+
+/** Forwards one TD event to a connected MCP client as a logging notification. */
+function forwardEvent(server: McpServer, event: TdEvent): void {
+  const level = event.event === "node.error" ? "error" : "info";
+  void server.sendLoggingMessage({ level, logger: "touchdesigner", data: event }).catch(() => {
+    // client may not support logging or not be connected yet — ignore
+  });
+}
+
+/** Opens the TD event stream (if enabled) and routes each event to `onEvent`. */
+function createEventStream(
+  config: TdmcpConfig,
+  logger: Logger,
+  onEvent: (event: TdEvent) => void,
+): TdEventStream | undefined {
+  if (config.events !== "on") return undefined;
+  const url = `${tdBaseUrl(config).replace(/^http/, "ws")}/`;
+  const stream = new TdEventStream({ url, logger, onEvent });
+  stream.start();
+  return stream;
+}
+
+function readBody(req: IncomingMessage): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8");
+      if (!raw) return resolve(undefined);
+      try {
+        resolve(JSON.parse(raw));
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(payload));
+}
+
+function startStdio(
+  createMcpServer: () => McpServer,
+  config: TdmcpConfig,
+  logger: Logger,
+): TransportHandle {
+  const server = createMcpServer();
+  const transport = new StdioServerTransport();
+  void server.connect(transport);
+  logger.info("tdmcp connected over stdio");
+
+  const events = createEventStream(config, logger, (event) => forwardEvent(server, event));
+
+  return {
+    close: async () => {
+      events?.close();
+      await server.close();
+    },
+  };
+}
+
+/**
+ * Stateful Streamable HTTP transport: one MCP server + transport per session,
+ * keyed by the `mcp-session-id` header. Sessions are created on an `initialize`
+ * POST and torn down on transport close or DELETE.
+ */
+async function startHttp(
+  createMcpServer: () => McpServer,
+  config: TdmcpConfig,
+  logger: Logger,
+): Promise<TransportHandle> {
+  const transports = new Map<string, StreamableHTTPServerTransport>();
+  const servers = new Map<string, McpServer>();
+  const events = createEventStream(config, logger, (event) => {
+    for (const sessionServer of servers.values()) forwardEvent(sessionServer, event);
+  });
+
+  const httpServer: Server = createServer((req, res) => {
+    void handle(req, res).catch((err) => {
+      logger.error("HTTP request failed", { error: String(err) });
+      if (!res.headersSent) {
+        sendJson(res, 500, {
+          jsonrpc: "2.0",
+          error: { code: -32603, message: "Internal server error" },
+          id: null,
+        });
+      }
+    });
+  });
+
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+    if (url.pathname !== MCP_PATH) {
+      sendJson(res, 404, { error: "Not found. MCP endpoint is at /mcp." });
+      return;
+    }
+    const sessionId = req.headers["mcp-session-id"];
+    const existing = typeof sessionId === "string" ? transports.get(sessionId) : undefined;
+
+    if (req.method === "POST") {
+      const body = await readBody(req);
+      if (!existing) {
+        if (!isInitializeRequest(body)) {
+          sendJson(res, 400, {
+            jsonrpc: "2.0",
+            error: { code: -32000, message: "No valid session; send an initialize request first." },
+            id: null,
+          });
+          return;
+        }
+        const sessionServer = createMcpServer();
+        const created: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
+          sessionIdGenerator: () => randomUUID(),
+          onsessioninitialized: (id) => {
+            transports.set(id, created);
+            servers.set(id, sessionServer);
+          },
+          // Reject Host headers other than loopback to block DNS-rebinding attacks.
+          enableDnsRebindingProtection: true,
+          allowedHosts: [`127.0.0.1:${config.httpPort}`, `localhost:${config.httpPort}`],
+        });
+        created.onclose = () => {
+          if (created.sessionId) {
+            transports.delete(created.sessionId);
+            servers.delete(created.sessionId);
+          }
+        };
+        try {
+          await sessionServer.connect(created);
+          await created.handleRequest(req, res, body);
+        } catch (err) {
+          // If the session never reached `onsessioninitialized` it is not tracked
+          // in `transports`/`servers`, so the McpServer would leak. Close it.
+          if (!created.sessionId || !servers.has(created.sessionId)) {
+            await sessionServer.close().catch(() => {
+              // already-closed / partial state — surface only as debug
+            });
+          }
+          throw err;
+        }
+        return;
+      }
+      await existing.handleRequest(req, res, body);
+      return;
+    }
+
+    if (req.method === "GET" || req.method === "DELETE") {
+      if (!existing) {
+        sendJson(res, 400, { error: "Unknown or missing mcp-session-id." });
+        return;
+      }
+      await existing.handleRequest(req, res);
+      return;
+    }
+
+    sendJson(res, 405, { error: "Method not allowed." });
+  }
+
+  // Bind to loopback by default so HTTP isn't unexpectedly exposed.
+  // Wrap listen() in a Promise so EADDRINUSE (port already bound) surfaces as a
+  // clean rejection at startup instead of an unhandled 'error' event that would
+  // crash the whole server process the moment listen reports back.
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const onListenError = (err: Error): void => {
+        httpServer.removeListener("listening", onListening);
+        reject(err);
+      };
+      const onListening = (): void => {
+        httpServer.removeListener("error", onListenError);
+        logger.info("tdmcp listening over Streamable HTTP", {
+          port: config.httpPort,
+          path: MCP_PATH,
+        });
+        resolve();
+      };
+      httpServer.once("error", onListenError);
+      httpServer.once("listening", onListening);
+      httpServer.listen(config.httpPort, "127.0.0.1");
+    });
+  } catch (err) {
+    // The event stream was started above (before we knew whether the HTTP port
+    // would be free); on a listen failure no TransportHandle is returned to
+    // the caller, so without an explicit close here a reconnecting WebSocket
+    // would keep the process alive after the CLI sets process.exitCode.
+    events?.close();
+    throw err;
+  }
+
+  // Post-listen errors (a transient socket-level error) must not kill the process.
+  httpServer.on("error", (err) => {
+    logger.error("HTTP transport server error", { error: String(err) });
+  });
+
+  return {
+    close: async () => {
+      events?.close();
+      for (const transport of transports.values()) await transport.close();
+      transports.clear();
+      servers.clear();
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    },
+  };
+}
+
+/**
+ * Connects the MCP server to a transport based on config. `stdio` is the default;
+ * `http` serves Streamable HTTP. Returns a handle for clean shutdown.
+ */
+export async function startTransport(
+  createMcpServer: () => McpServer,
+  config: TdmcpConfig,
+  logger: Logger,
+): Promise<TransportHandle> {
+  if (config.transport === "http") {
+    return startHttp(createMcpServer, config, logger);
+  }
+  return startStdio(createMcpServer, config, logger);
+}
