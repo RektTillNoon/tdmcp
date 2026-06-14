@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { friendlyTdError, tryEndpoint } from "../../td-client/types.js";
-import { buildPayloadScript, parsePythonReport } from "../pythonReport.js";
+import { friendlyTdError } from "../../td-client/types.js";
 import { jsonResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
 
@@ -47,6 +46,11 @@ export const inspectGpuAndDisplaysOutputSchema = z.object({
     .describe(
       "Perform-mode flag, or null when `td.project` is unavailable on the bridge (e.g. headless startup).",
     ),
+  tdmcpPerformMode: z
+    .boolean()
+    .nullable()
+    .optional()
+    .describe("tdmcp advisory perform-mode flag stored on the TD root op."),
 });
 
 type GpuAndDisplaysReport = {
@@ -68,74 +72,12 @@ type GpuAndDisplaysReport = {
       }>
     | { error: string };
   performMode?: boolean | null | { error: string };
+  tdmcpPerformMode?: boolean | null;
 };
-
-const INSPECT_SCRIPT = `
-import json, base64
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode())
-_want = set(_p.get("include") or ["gpu", "monitors", "performMode"])
-out = {}
-
-if "gpu" in _want:
-    try:
-        _gpu = None
-        try:
-            import td as _td
-            _gpu = getattr(_td, "gpu", None)
-        except Exception:
-            pass
-        out["gpu"] = {
-            "name": (getattr(_gpu, "name", None) if _gpu else None) or getattr(app, "gpuName", None),
-            "driver": getattr(_gpu, "driver", None) if _gpu else None,
-            "memory": getattr(_gpu, "memory", None) if _gpu else None,
-        }
-    except Exception as _e:
-        out["gpu"] = {"error": str(_e)}
-
-if "monitors" in _want:
-    try:
-        _mons = []
-        for _i, _m in enumerate(app.monitors):
-            _mons.append({
-                "index": _i,
-                "width": getattr(_m, "width", None),
-                "height": getattr(_m, "height", None),
-                "refreshRate": getattr(_m, "refreshRate", None),
-                "isPrimary": getattr(_m, "isPrimary", None),
-                "left": getattr(_m, "left", None),
-                "top": getattr(_m, "top", None),
-            })
-        out["monitors"] = _mons
-    except Exception as _e:
-        out["monitors"] = {"error": str(_e)}
-
-if "performMode" in _want:
-    try:
-        out["performMode"] = bool(project.performMode)
-    except Exception as _e:
-        out["performMode"] = {"error": str(_e)}
-
-result = out
-print(json.dumps(out))
-`;
-
-export function buildInspectGpuScript(args: InspectGpuAndDisplaysArgs): string {
-  return buildPayloadScript(INSPECT_SCRIPT, { include: args.include ?? null });
-}
 
 export async function inspectGpuAndDisplaysImpl(ctx: ToolContext, args: InspectGpuAndDisplaysArgs) {
   try {
-    // 1) First-class endpoint GET /api/system — survives ALLOW_EXEC=0 and returns
-    //    the same {gpu, monitors, performMode} shape as the legacy exec script.
-    // 2) Fall back to exec ONLY when the endpoint is absent on an older bridge.
-    const data = await tryEndpoint<GpuAndDisplaysReport>(
-      async () => (await ctx.client.getSystemInfo(args.include)) as GpuAndDisplaysReport,
-      async () => {
-        const script = buildInspectGpuScript(args);
-        const exec = await ctx.client.executePythonScript(script, true);
-        return parsePythonReport<GpuAndDisplaysReport>(exec.stdout);
-      },
-    );
+    const data = (await ctx.client.getSystemInfo(args.include)) as GpuAndDisplaysReport;
     return jsonResult("GPU and display info read.", { connected: true, ...data });
   } catch (err) {
     return jsonResult("TouchDesigner is not reachable.", {
@@ -152,7 +94,7 @@ export const registerInspectGpuAndDisplays: ToolRegistrar = (server, ctx) => {
     {
       title: "Inspect GPU and displays",
       description:
-        "Read-only: returns the host GPU info (name, driver, VRAM), attached monitor topology (resolution, refresh rate, primary flag, position), and whether the project is in Perform Mode. Use to plan output mapping, dome rigs, and multi-display shows without leaving the chat. Offline-safe — returns { connected: false, reason } when TD is unreachable.",
+        "Read-only: returns the host GPU info (name, driver, VRAM), attached monitor topology (resolution, refresh rate, primary flag, position), native project Perform Mode, and the tdmcp advisory perform-mode flag through the bridge's /api/system endpoint. Use to plan output mapping, dome rigs, and multi-display shows without leaving the chat. Offline-safe — returns { connected: false, reason } when TD is unreachable.",
       inputSchema: inspectGpuAndDisplaysSchema.shape,
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },

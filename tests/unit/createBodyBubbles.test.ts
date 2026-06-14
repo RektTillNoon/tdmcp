@@ -86,12 +86,19 @@ function captureExecScripts(): string[] {
 function captureBatchOperations(): BatchOperation[] {
   const operations: BatchOperation[] = [];
   server.use(
-    http.post(`${TD_BASE}/api/batch`, async ({ request }) => {
-      const body = (await request.json()) as { operations: BatchOperation[] };
-      operations.push(...body.operations);
+    http.post(`${TD_BASE}/api/connect`, async ({ request }) => {
+      const body = (await request.json()) as BatchOperation;
+      operations.push({ ...body, action: "connect" });
       return HttpResponse.json({
         ok: true,
-        data: { results: body.operations.map((op) => ({ action: op.action, ok: true })) },
+        data: {
+          source_path: body.source_path,
+          target_path: body.target_path,
+          requested_input: body.target_input ?? 0,
+          actual_input: body.target_input ?? 0,
+          source_output: body.source_output ?? 0,
+          connected: true,
+        },
       });
     }),
   );

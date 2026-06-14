@@ -16,12 +16,12 @@ The package installs two binaries: `tdmcp` (the MCP server + utilities) and
 | `tdmcp` | Start the MCP server (default `stdio` transport). Configured via [environment variables](/reference/environment). |
 | `tdmcp serve --http --port 3939` | Start the MCP server over loopback Streamable HTTP for clients that do not use stdio. Bare `tdmcp` still defaults to stdio. |
 | `tdmcp --help` | Print top-level usage without starting the MCP server. |
-| `tdmcp init` | One-shot onboarding: stage the bridge, write a client config (Claude / Cursor / Codex), seed a profile and optional bridge token. See [Onboarding](#onboarding) below. |
+| `tdmcp init` | One-shot onboarding: stage the bridge, write a client config (Claude / Cursor / Codex), seed a profile and optional bridge token. Pipe an explicit token with `--token-stdin`; generated and reused tokens are never printed by default. See [Onboarding](#onboarding) below. |
 | `tdmcp ask "<prompt>"` | Non-interactive copilot turn — one prompt in, one answer out (machine-readable with `--json`). See [Onboarding](#onboarding) below. |
 | `tdmcp chat` _(alias `tdmcp llm-run`)_ | Start the local LLM copilot UI (see below). |
 | `tdmcp telegram` | Start an allowlisted Telegram Bot API long-poll bridge into the local Ollama copilot. See [Telegram copilot](#telegram-copilot) below. |
 | `tdmcp install-bridge` | Stage the TouchDesigner bridge to `~/tdmcp-bridge` and print the runtime Textport command for `/project1/tdmcp_bridge`. Add `--palette` to also print a Palette package export command for draggable `tdmcp_bridge_package.tox`; `--palette-dir <path>` and `--package-name <name>` imply `--palette`. Add `--verify` to check `/api/info` once, `--wait` to poll until it is up, and `--port <port>` for non-default bridges. For the Palette package, `/api/info` can only pass after the package's **Install** button creates the runtime bridge. See [Bridge & REST API](/reference/bridge-api). |
-| `tdmcp install-client <claude\|codex\|cursor>` | Print a client-specific MCP config snippet for the current package. Add `--write --path <file>` to deep-merge and verify an explicit client config file (JSON for Claude/Cursor, TOML for Codex). |
+| `tdmcp install-client <claude\|codex\|cursor>` | Print a client-specific MCP config snippet for the current package. Add `--write --path <file>` to deep-merge and verify an explicit client config file (JSON for Claude/Cursor, TOML for Codex). Pipe a bridge token with `--token-stdin` only when writing a config file. |
 | `tdmcp completion bash` | Print a shell completion snippet for the primary binary. Supports `bash`, `zsh`, and `fish`, including package-manager shortcuts and common flags. |
 | `tdmcp --version` | Print the package version. |
 | `tdmcp search/list/info/install/uninstall/doctor/packages path` | Manage TouchDesigner community packages. See [Package manager](/reference/packages). |
@@ -60,7 +60,7 @@ tdmcp init --yes
 | `--json` | Emit a single JSON envelope (suppresses banners; pair with `--show-token` if you need the token unredacted). |
 | `--clients <list>` | `auto` (default), `none`, or csv of `claude,cursor,codex`. |
 | `--skip <steps>` | csv of `bridge,clients,config,token,open,doctor` to skip individual steps. |
-| `--token <v>` | Use this `TDMCP_BRIDGE_TOKEN` (use `--no-token` to opt out of token generation). |
+| `--token-stdin` | Read `TDMCP_BRIDGE_TOKEN` from stdin without exposing it in argv. Use `--no-token` to opt out of token generation. |
 | `--profile <name>` | Profile name in `tdmcp.json` (default `local`). |
 
 ### `tdmcp ask`
@@ -129,6 +129,21 @@ Global `--no-color` is forwarded into run-file steps, and an individual step can
 set `"no_color": true` when a generated plan needs script-compatible output.
 For agent clients, `tdmcp://commands` exposes the same command catalog as an MCP
 resource.
+
+### `tdmcp-agent fanout`
+
+`tdmcp-agent fanout` broadcasts one MCP `tools/call` to multiple trusted
+Streamable HTTP tdmcp servers:
+
+```bash
+tdmcp-agent fanout --targets 127.0.0.1:3939,127.0.0.2:3939 --tool get_td_info --format json
+```
+
+Bearer tokens are never accepted through `--token` because argv is easy to leak
+through shell history, process listings, and logs. Use `TDMCP_FANOUT_TOKEN` or
+pipe the token with `--token-stdin`. If any target is non-loopback, fanout refuses
+to forward the token unless `--allow-remote-token` is also passed after verifying
+every target is trusted.
 
 ## Local copilot (`tdmcp chat`)
 
@@ -220,8 +235,8 @@ Setup flags: `--token-stdin`, `--chat-id <id>`, `--user-id <id>`,
 | `npm run build` | Typecheck + bundle + copy assets to `dist/`. |
 | `npm test` | Unit + integration tests (Vitest + MSW). |
 | `npm run typecheck` / `npm run lint` | TypeScript / Biome. |
-| `npm run smoke:live` | End-to-end test against a running TD. |
+| `npm run smoke:live` | Live bridge readiness test for layout, connect/disconnect, transport status, system info, state-preserving perform-mode endpoint round-trip, and preview capture. If native/advisory perform-mode state already differs, the smoke skips the write rather than changing show state. Set `TDMCP_SMOKE_EXERCISE_PERFORM_GUARD=1` to briefly verify perform-mode preview suppression and restore the prior advisory state. |
 | `npm run validate:recipes` | Validate every recipe JSON. |
-| `npm run import:bottobot` | (Re)build the embedded knowledge base — only needed to refresh it. |
+| `npm run import:bottobot` | Refresh the embedded knowledge base from a temporary local `@bottobot/td-mcp` install. |
 | `npm run build:mcpb` | Package a Claude Desktop `.mcpb` extension (formerly `.dxt`; see [Deployment](/deployment)). |
 | `npm run docs:dev` / `docs:build` | Run / build this documentation site (regenerates the [Tools reference](/reference/tools) first). |

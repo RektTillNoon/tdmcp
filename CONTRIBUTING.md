@@ -6,7 +6,6 @@ Thanks for helping build AI-native tooling for TouchDesigner!
 
 ```bash
 npm install
-npm run import:bottobot   # populate src/knowledge/data
 npm run build
 npm test
 ```
@@ -14,7 +13,6 @@ npm test
 Before opening a PR, run the same core checks as CI:
 
 ```bash
-npm run import:bottobot
 npm run typecheck
 npm run lint
 npm run validate:recipes
@@ -23,6 +21,10 @@ npm test
 npm run build:mcpb
 npm run test:bridge
 ```
+
+The TouchDesigner knowledge snapshot is committed under `src/knowledge/data`.
+Only run `npm run import:bottobot` when intentionally refreshing that snapshot
+from a temporary local install of `@bottobot/td-mcp`.
 
 `npm run docs:build`, `make complexity`, `npm run deps:check`, and
 `npm run coverage:harness` are not required by the main CI workflow, but they are

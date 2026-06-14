@@ -37,11 +37,16 @@ function textOf(result: CallToolResult): string {
 interface RecordedCalls {
   creates: Array<{ parent_path: string; type: string; name?: string }>;
   execs: string[];
-  batches: Array<{ action: string; source_path?: string; target_path?: string }>;
+  connects: Array<{
+    source_path: string;
+    target_path: string;
+    source_output?: number;
+    target_input?: number;
+  }>;
 }
 
 function captureCalls(): RecordedCalls {
-  const calls: RecordedCalls = { creates: [], execs: [], batches: [] };
+  const calls: RecordedCalls = { creates: [], execs: [], connects: [] };
   server.use(
     http.post(`${TD_BASE}/api/nodes`, async ({ request }) => {
       const body = (await request.json()) as { parent_path: string; type: string; name?: string };
@@ -57,18 +62,24 @@ function captureCalls(): RecordedCalls {
       calls.execs.push(body.script);
       return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
     }),
-    http.post(`${TD_BASE}/api/batch`, async ({ request }) => {
+    http.post(`${TD_BASE}/api/connect`, async ({ request }) => {
       const body = (await request.json()) as {
-        operations: Array<{
-          action: string;
-          source_path?: string;
-          target_path?: string;
-        }>;
+        source_path: string;
+        target_path: string;
+        source_output?: number;
+        target_input?: number;
       };
-      for (const op of body.operations) calls.batches.push(op);
+      calls.connects.push(body);
       return HttpResponse.json({
         ok: true,
-        data: { results: body.operations.map((op) => ({ action: op.action, ok: true })) },
+        data: {
+          source_path: body.source_path,
+          target_path: body.target_path,
+          requested_input: body.target_input ?? 0,
+          actual_input: body.target_input ?? 0,
+          source_output: body.source_output ?? 0,
+          connected: true,
+        },
       });
     }),
   );
@@ -112,15 +123,13 @@ describe("create_npr_filter", () => {
     const types = calls.creates.map((c) => c.type);
     expect(types).toEqual(["selectTOP", "textDAT", "glslTOP", "nullTOP"]);
 
-    // Two wiring calls (select→glsl, glsl→null) — go through batch fallback since
-    // /api/connect 404s in the default mock.
-    const connectOps = calls.batches.filter((b) => b.action === "connect");
-    expect(connectOps).toHaveLength(2);
-    expect(connectOps[0]).toMatchObject({
+    // Two wiring calls (select→glsl, glsl→null) go through /api/connect.
+    expect(calls.connects).toHaveLength(2);
+    expect(calls.connects[0]).toMatchObject({
       source_path: "/project1/npr1_src",
       target_path: "/project1/npr1",
     });
-    expect(connectOps[1]).toMatchObject({
+    expect(calls.connects[1]).toMatchObject({
       source_path: "/project1/npr1",
       target_path: "/project1/npr1_out",
     });

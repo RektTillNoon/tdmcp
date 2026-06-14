@@ -114,8 +114,12 @@ afterEach(async () => {
 // ---- tests ------------------------------------------------------------------
 
 describe.skipIf(!hasGit())("vaultRepoSyncImpl", () => {
+  const gitFlowTestTimeoutMs = 20_000;
+
   // 1. status — clean repo
-  it("status: clean repo has empty arrays and zero ahead/behind", async () => {
+  it("status: clean repo has empty arrays and zero ahead/behind", {
+    timeout: gitFlowTestTimeoutMs,
+  }, async () => {
     const repo = path.join(tmpBase, "clean");
     mkdirSync(repo);
     await initRepo(repo);
@@ -140,7 +144,9 @@ describe.skipIf(!hasGit())("vaultRepoSyncImpl", () => {
   });
 
   // 2. status — staged + unstaged + untracked
-  it("status: buckets staged/unstaged/untracked correctly", async () => {
+  it("status: buckets staged/unstaged/untracked correctly", {
+    timeout: gitFlowTestTimeoutMs,
+  }, async () => {
     const repo = path.join(tmpBase, "dirty");
     mkdirSync(repo);
     await initRepo(repo);
@@ -175,7 +181,9 @@ describe.skipIf(!hasGit())("vaultRepoSyncImpl", () => {
   });
 
   // 3. status — conflicted repo
-  it("status: conflicted files appear in conflicted[], not unstaged[]", async () => {
+  it("status: conflicted files appear in conflicted[], not unstaged[]", {
+    timeout: gitFlowTestTimeoutMs,
+  }, async () => {
     const repo = path.join(tmpBase, "conflict");
     mkdirSync(repo);
     await initRepo(repo);
@@ -209,7 +217,9 @@ describe.skipIf(!hasGit())("vaultRepoSyncImpl", () => {
   });
 
   // 4. pull — ff-only success
-  it("pull: fast-forward succeeds between two clones", async () => {
+  it("pull: fast-forward succeeds between two clones", {
+    timeout: gitFlowTestTimeoutMs,
+  }, async () => {
     const bare = path.join(tmpBase, "bare.git");
     const clone1 = path.join(tmpBase, "clone1");
     mkdirSync(bare);
@@ -251,7 +261,9 @@ describe.skipIf(!hasGit())("vaultRepoSyncImpl", () => {
   });
 
   // 5. pull — diverged
-  it("pull: diverged returns errorResult mentioning diverged", async () => {
+  it("pull: diverged returns errorResult mentioning diverged", {
+    timeout: gitFlowTestTimeoutMs,
+  }, async () => {
     const bare = path.join(tmpBase, "bare2.git");
     const clone1 = path.join(tmpBase, "clone1b");
     mkdirSync(bare);

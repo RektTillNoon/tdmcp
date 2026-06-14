@@ -73,6 +73,22 @@ session we validated manually:
   input CHOP, `Reorder`, bypass states, `Min/Max` ranges and missing `map1..map4`
   channels, with optional TD-side repair. AbletonMCP is not required for this
   runtime path.
+- **Bridge hardening for patch workflows.** `serialize_network` now reads the
+  graph skeleton through typed `POST /api/serialize`, and
+  `inspect_op_extensions_storage` reads COMP storage/extension descriptors
+  through typed `POST /api/inspect_component`, instead of `/api/exec`.
+  `manage_component_storage` now uses typed `POST /api/storage` for JSON-safe
+  COMP storage list/get/set/delete operations, and `analyze_project` now
+  requires typed `GET /api/projects/{path}/analysis` for cleanup diagnostics.
+  `get_td_node_flags` now requires flags-capable typed
+  `GET /api/nodes/{path}` details for black-output diagnostics.
+  `get_node_state_runtime` now requires typed
+  `GET /api/nodes/{path}/runtime` for per-operator cook/runtime telemetry.
+  `get_bridge_logs` now requires typed `GET /api/logs` for structured cook
+  errors and warnings.
+  Custom-parameter definitions remain on the typed
+  `GET /api/nodes/{path}/custom_params` route. Missing routes are treated as a
+  stale bridge that should be upgraded or reloaded.
 
 ### Wave 12 — v0.8.3 (live-show resilience + LLM token budget + CLI ergonomics) {#wave-12-v0-8-3}
 
@@ -99,7 +115,8 @@ release workflow when `NPM_TOKEN` is set.
   `TDMCP_BRIDGE_ALLOW_EXEC=0`, continuing the G4 endpoint sweep:
   `POST /api/perform` (promotes `set_perform_mode` off exec) and
   `POST /api/param_modes/batch` (with new client `readParameterModesBatch`).
-  Both tools keep their exec fallback.
+  `set_perform_mode` now requires the typed perform route; parameter-mode batch
+  still falls back to singular typed reads on older bridges.
 - **CLI ergonomics.** `tdmcp init` — one-shot onboarding that stages the
   bridge, writes a client config (Claude / Cursor / Codex), seeds a profile
   and an optional bridge token, all with `--dry-run` + `--json`. `tdmcp ask`
@@ -121,16 +138,18 @@ v0.8.1 (279 tools) — this release **does not add new tools**, it stabilizes th
 existing surface ahead of v1.0:
 
 - **Four new bridge REST endpoints** that survive `TDMCP_BRIDGE_ALLOW_EXEC=0`:
-  `POST /api/transport` (timeline play/pause/seek/cue/rate),
-  `GET /api/system` (gpu + monitors + performMode),
+  `POST /api/transport` (timeline status/play/pause/seek/cue/rate),
+  `GET /api/system` (gpu + monitors + native/advisory perform mode),
   `GET /api/projects/<path>/analysis` (project analysis port of the previously
   embedded Python script), and
   `GET /api/nodes/<path>/custom_params` (custom-par readout for COMPs).
-- **Seven tools promoted REST-first** with `tryEndpoint(REST, exec-fallback)`:
-  `snapshot_td_graph`, `control_timeline_transport`,
+- **Seven tools promoted REST-first** in the original v0.8.2 stabilization
+  pass: `snapshot_td_graph`, `control_timeline_transport`,
   `inspect_gpu_and_displays`, `analyze_project`, plus the custom-params slice of
   `serialize_network` and `inspect_component`, and a snapshot+rollback flow on
-  `repair_network` (steps revert if `errors_after >= errors_before`).
+  `repair_network` (steps revert if `errors_after >= errors_before`). Later
+  hardening waves now prefer hard-cut typed endpoints for semantic tool
+  behavior instead of maintaining duplicate exec implementations.
 - **`bridge_watch_build` shipped**: `tdmcp-agent watch-build` gates changed
   bridge Python with `py_compile` and reloads the running bridge automatically
   unless disabled.
@@ -176,9 +195,9 @@ dashboard-v2, N-channel `create_decks`, portable-tox README, Mermaid
 - **Release-resilience patch.** Vault writes, package state writes and staged
   package installs are atomic; HTTP transport listen failures reject cleanly and
   close event streams; failed Streamable HTTP initialization closes the per-
-  session server; bridge GET retries now include transient 5xx API errors; and
-  the layer-3 endpoint-first / exec-fallback policy is centralized in
-  `tryEndpoint`.
+  session server; and bridge GET retries now include transient 5xx API errors.
+  The `tryEndpoint` helper introduced here remains for newer typed routes that
+  can safely degrade to older typed routes.
 - **Top-level package-manager discoverability.** `tdmcp --help` now expands the
   package-manager tree (`search`, `list`, `info`, `install`, `uninstall`,
   `doctor`, `packages path`) instead of hiding it behind one summary row, and
@@ -774,13 +793,18 @@ to round-trip through `/api/exec`: nodes CRUD, connect / disconnect, param
 modes, DAT text, network errors / topology / performance, batch, preview, and
 structured logs (see `src/td-client/touchDesignerClient.ts`). What's left:
 
-- ⬜ Reduce remaining `executePythonScript` reliance: ~129 tool files still
-  call the exec path (often as a fallback). Each one that has a typed REST
-  equivalent should prefer the endpoint and only fall back when the bridge is
-  on an older protocol — tracked under the `tryEndpoint`/exec-fallback pattern
-  established in v0.8.1.
-- ⬜ Keep `/api/exec` working when `TDMCP_BRIDGE_ALLOW_EXEC=0` is the venue
-  policy: every Layer-1/Layer-2 tool must build with exec disabled (CI smoke).
+- ⬜ Keep cutting semantic Layer-2/Layer-3 tools over to typed endpoints. When a
+  typed REST equivalent exists or is cheap to add, remove the duplicate
+  `/api/exec` implementation in the same wave and report a stale-bridge error
+  when the route is missing.
+- ⬜ Classify the remaining `executePythonScript` callers into:
+  professional authoring surfaces that still need controlled code execution,
+  candidates for new typed endpoints, and raw escape hatches that should remain
+  hidden from the safe tool profile.
+- ⬜ Keep safe-profile operation useful when `TDMCP_BRIDGE_ALLOW_EXEC=0` is the
+  venue policy: typed Layer-2/Layer-3 diagnostics, layout, wiring, transport,
+  storage, serialization, and patching tools must keep working without arbitrary
+  code execution.
 - ✅ Resilience patch — atomic writes, clean HTTP listen failure, event-stream
   close — landed in v0.8.1.
 

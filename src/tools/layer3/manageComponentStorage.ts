@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { buildPayloadScript, parsePythonReport } from "../pythonReport.js";
-import { errorResult, structuredResult } from "../result.js";
+import { isMissingEndpoint, TdApiError } from "../../td-client/types.js";
+import { errorResult, guardTd, structuredResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
 
 export const manageComponentStorageSchema = z.object({
@@ -25,68 +25,7 @@ interface StorageReport {
   ok: boolean;
   data?: Record<string, unknown> | null;
   error?: string;
-}
-
-const STORAGE_SCRIPT = `
-import json, base64, traceback
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode("utf-8"))
-try:
-    c = op(_p["path"])
-    if c is None:
-        report = {"ok": False, "error": "operator not found: " + str(_p["path"])}
-    elif not hasattr(c, "store"):
-        report = {"ok": False, "error": "operator is not a COMP (no .store method): " + str(_p["path"])}
-    else:
-        action = _p["action"]
-        key = _p.get("key")
-        value = _p.get("value")
-
-        if action == "list":
-            try:
-                raw = dict(c.storage)
-            except Exception:
-                raw = {k: c.storage[k] for k in c.storage}
-            # Gracefully skip non-serialisable values
-            safe = {}
-            warnings = []
-            for k, v in raw.items():
-                try:
-                    json.dumps(v)
-                    safe[k] = v
-                except (TypeError, ValueError):
-                    warnings.append(k)
-            report = {"ok": True, "data": safe}
-            if warnings:
-                report["warnings"] = warnings
-        elif action == "get":
-            if key not in c.storage:
-                report = {"ok": False, "error": "key not found: " + repr(key)}
-            else:
-                report = {"ok": True, "data": {key: c.storage[key]}}
-        elif action == "set":
-            c.store(key, value)
-            report = {"ok": True, "data": {key: value}}
-        elif action == "delete":
-            try:
-                c.unstore(key)
-            except Exception:
-                pass
-            report = {"ok": True, "data": None}
-        else:
-            report = {"ok": False, "error": "unknown action: " + repr(action)}
-except Exception as e:
-    report = {"ok": False, "error": traceback.format_exc()}
-
-result = json.dumps(report)
-`;
-
-export function buildManageComponentStorageScript(args: ManageComponentStorageArgs): string {
-  return buildPayloadScript(STORAGE_SCRIPT, {
-    path: args.path,
-    action: args.action,
-    key: args.key ?? null,
-    value: args.value ?? null,
-  });
+  warnings?: string[];
 }
 
 export async function manageComponentStorageImpl(
@@ -142,35 +81,45 @@ export async function manageComponentStorageImpl(
     }
   }
 
-  const script = buildManageComponentStorageScript(args);
-  let stdout: string;
-  try {
-    const response = await ctx.client.executePythonScript(script);
-    stdout = response.stdout ?? "";
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return errorResult(`Bridge error: ${msg}`);
-  }
-
-  let report: StorageReport;
-  try {
-    report = parsePythonReport<StorageReport>(stdout);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return errorResult(`Failed to parse bridge response: ${msg}`);
-  }
-  if (!report.ok) {
-    return errorResult(report.error ?? "Unknown bridge error");
-  }
-
-  return structuredResult(
-    `manage_component_storage(${args.action}) on ${args.path}` +
-      (args.key ? ` key=${args.key}` : ""),
-    {
-      path: args.path,
-      action: args.action,
-      ...(args.key !== undefined ? { key: args.key } : {}),
-      data: report.data ?? null,
+  return guardTd(
+    async (): Promise<StorageReport> => {
+      try {
+        return await ctx.client.manageComponentStorage(
+          args.path,
+          args.action,
+          args.key,
+          args.value,
+        );
+      } catch (err) {
+        if (isMissingEndpoint(err)) {
+          const suffix = err instanceof Error ? `: ${err.message}` : "";
+          throw new TdApiError(
+            `manage_component_storage requires the typed POST /api/storage route; upgrade or reload the installed TouchDesigner bridge${suffix}`,
+            {
+              status: err instanceof TdApiError ? err.status : undefined,
+              apiCode: err instanceof TdApiError ? err.apiCode : undefined,
+              cause: err,
+            },
+          );
+        }
+        throw err;
+      }
+    },
+    (report) => {
+      if (!report.ok) {
+        return errorResult(report.error ?? "Unknown bridge error");
+      }
+      return structuredResult(
+        `manage_component_storage(${args.action}) on ${args.path}` +
+          (args.key ? ` key=${args.key}` : ""),
+        {
+          path: args.path,
+          action: args.action,
+          ...(args.key !== undefined ? { key: args.key } : {}),
+          data: report.data ?? null,
+          warnings: report.warnings ?? [],
+        },
+      );
     },
   );
 }
@@ -181,7 +130,7 @@ export const registerManageComponentStorage: ToolRegistrar = (server, ctx) =>
     {
       title: "Manage Component Storage",
       description:
-        "CRUD operations on a COMP operator's .storage dictionary. Actions: list (all keys+values), get (one key), set (write a key), delete (remove a key). No operators are created; the target COMP must already exist.",
+        "CRUD operations on a COMP operator's .storage dictionary through typed POST /api/storage. Actions: list (all keys+values), get (one key), set (write a key), delete (remove a key). No operators are created; the target COMP must already exist. A missing storage route means the installed bridge is stale and should be upgraded or reloaded.",
       inputSchema: manageComponentStorageSchema.shape,
     },
     (args) => manageComponentStorageImpl(ctx, args),

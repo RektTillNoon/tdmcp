@@ -5,13 +5,7 @@ export const TD_BASE = "http://127.0.0.1:9980";
 
 const ok = (data: unknown) => HttpResponse.json({ ok: true, data });
 
-/**
- * Default 404 for the v0.6.0 first-class endpoints (connect/disconnect, param-mode,
- * DAT-text, logs). The rewired tools try these FIRST and, on a 404 (→ TdApiError),
- * fall back to the legacy `/api/exec` path that the existing tests already mock.
- * Returning 404 here keeps every legacy test exercising its original exec path with
- * no per-test changes; tests that want to assert the endpoint path override these.
- */
+/** Default 404 for optional bridge endpoints; tests opt into supported routes explicitly. */
 const notFound = () =>
   HttpResponse.json(
     { ok: false, error: { message: "endpoint not supported (older bridge)" } },
@@ -55,23 +49,60 @@ export const tdHandlers = [
     ok({ errors: [], _path: seg(params) }),
   ),
 
-  // v0.6.0 first-class endpoints — default to 404 so the rewired tools fall back to
-  // the legacy /api/exec path (which the existing tests mock). Tests asserting the
-  // endpoint path override these per-test.
+  // Optional first-class endpoints default to 404 so stale-bridge tests can prove
+  // endpoint-only tools fail clearly instead of silently using a second path.
   http.get(`${TD_BASE}/api/nodes/:seg/params`, notFound),
+  http.get(`${TD_BASE}/api/nodes/:seg/runtime`, notFound),
   http.patch(`${TD_BASE}/api/nodes/:seg/params/:param/mode`, notFound),
   http.get(`${TD_BASE}/api/nodes/:seg/text`, notFound),
   http.put(`${TD_BASE}/api/nodes/:seg/text`, notFound),
-  http.post(`${TD_BASE}/api/connect`, notFound),
-  http.post(`${TD_BASE}/api/disconnect`, notFound),
+  http.post(`${TD_BASE}/api/layout`, notFound),
+  http.post(`${TD_BASE}/api/layout/grid`, notFound),
   http.get(`${TD_BASE}/api/logs`, notFound),
   http.post(`${TD_BASE}/api/transport`, notFound),
   http.get(`${TD_BASE}/api/system`, notFound),
   http.get(`${TD_BASE}/api/projects/:seg/analysis`, notFound),
+  http.post(`${TD_BASE}/api/inspect_component`, notFound),
+  http.post(`${TD_BASE}/api/serialize`, notFound),
+  http.post(`${TD_BASE}/api/storage`, notFound),
   http.get(`${TD_BASE}/api/nodes/:seg/custom_params`, notFound),
   http.post(`${TD_BASE}/api/param_modes/batch`, notFound),
 
   http.post(`${TD_BASE}/api/nodes/:seg/method`, () => ok({ result: "ok" })),
+
+  http.post(`${TD_BASE}/api/connect`, async ({ request }) => {
+    const body = (await request.json()) as {
+      source_path: string;
+      target_path: string;
+      source_output?: number;
+      target_input?: number;
+    };
+    return ok({
+      source_path: body.source_path,
+      target_path: body.target_path,
+      requested_input: body.target_input ?? 0,
+      actual_input: body.target_input ?? 0,
+      source_output: body.source_output ?? 0,
+      connected: true,
+    });
+  }),
+
+  http.post(`${TD_BASE}/api/disconnect`, async ({ request }) => {
+    const body = (await request.json()) as {
+      to_path: string;
+      from_path?: string | null;
+      to_input?: number | null;
+    };
+    const fromPath = body.from_path ?? null;
+    const toInput = body.to_input ?? null;
+    return ok({
+      to_path: body.to_path,
+      from_path: fromPath,
+      to_input: toInput,
+      removed: fromPath === null ? [] : [{ input: toInput ?? 0, from: fromPath }],
+      warnings: [],
+    });
+  }),
 
   http.get(`${TD_BASE}/api/nodes/:seg`, ({ params }) =>
     ok({

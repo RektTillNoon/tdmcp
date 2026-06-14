@@ -3,19 +3,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { KnowledgeBase } from "../../src/knowledge/index.js";
 import { RecipeLibrary } from "../../src/recipes/loader.js";
 import { TouchDesignerClient } from "../../src/td-client/touchDesignerClient.js";
-import { TdApiError } from "../../src/td-client/types.js";
-import {
-  buildSetDatContentScript,
-  setDatContentImpl,
-  setDatContentSchema,
-} from "../../src/tools/layer3/setDatContent.js";
+import { setDatContentImpl, setDatContentSchema } from "../../src/tools/layer3/setDatContent.js";
 import type { ToolContext } from "../../src/tools/types.js";
 import { silentLogger } from "../../src/utils/logger.js";
 import { makeTdServer, TD_BASE } from "../helpers/tdMock.js";
 
-// ---------------------------------------------------------------------------
-// Shared MSW server (onUnhandledRequest:"error" so any unexpected call fails)
-// ---------------------------------------------------------------------------
 const server = makeTdServer();
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => server.resetHandlers());
@@ -30,35 +22,13 @@ function makeCtx(): ToolContext {
   };
 }
 
-// Helpers for the vi.fn()-based tests (no MSW needed — guard fires before bridge)
-interface Payload {
-  dat: string;
-  text: string;
-}
-
-function decodePayload(script: string): Payload {
-  const b64 = /b64decode\("([^"]+)"\)/.exec(script)?.[1];
-  if (b64 === undefined) throw new Error("script did not embed a base64 payload");
-  return JSON.parse(Buffer.from(b64, "base64").toString("utf8")) as Payload;
-}
-
-function fakeCtx(exec: ReturnType<typeof vi.fn>): ToolContext {
+function fakeCtx(putDatText: ReturnType<typeof vi.fn>): ToolContext {
   return {
-    client: {
-      // Endpoint-first: simulate an older bridge (404 -> TdApiError) so the impl
-      // falls back to the exec path these legacy tests assert against.
-      putDatText: vi.fn(async () => {
-        throw new TdApiError("not supported", { status: 404 });
-      }),
-      executePythonScript: exec,
-    },
+    client: { putDatText },
     logger: silentLogger,
   } as unknown as ToolContext;
 }
 
-// ---------------------------------------------------------------------------
-// Schema defaults
-// ---------------------------------------------------------------------------
 describe("setDatContentSchema", () => {
   it("defaults confirm_wipe to false", () => {
     const parsed = setDatContentSchema.parse({ dat_path: "/x", text: "hello" });
@@ -71,78 +41,48 @@ describe("setDatContentSchema", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Anti-wipe guardrail (pure TS, no bridge involved)
-// ---------------------------------------------------------------------------
-describe("anti-wipe guardrail", () => {
-  it("returns isError for empty text when confirm_wipe is false and never calls the bridge", async () => {
-    const exec = vi.fn();
-    const result = await setDatContentImpl(fakeCtx(exec), {
+describe("setDatContentImpl", () => {
+  it("refuses empty text without confirm_wipe before any bridge call", async () => {
+    const putDatText = vi.fn();
+
+    const result = await setDatContentImpl(fakeCtx(putDatText), {
       dat_path: "/project1/mydat",
       text: "",
       confirm_wipe: false,
     });
+
     expect(result.isError).toBe(true);
-    const text = result.content[0];
-    expect(text?.type).toBe("text");
-    expect((text as { type: "text"; text: string }).text).toContain("confirm_wipe");
-    expect(exec).not.toHaveBeenCalled();
+    expect((result.content[0] as { type: "text"; text: string }).text).toContain("confirm_wipe");
+    expect(putDatText).not.toHaveBeenCalled();
   });
 
-  it("returns isError for whitespace-only text when confirm_wipe is false", async () => {
-    const exec = vi.fn();
-    const result = await setDatContentImpl(fakeCtx(exec), {
+  it("refuses whitespace-only text without confirm_wipe", async () => {
+    const putDatText = vi.fn();
+
+    const result = await setDatContentImpl(fakeCtx(putDatText), {
       dat_path: "/project1/mydat",
       text: "   \n\t  ",
       confirm_wipe: false,
     });
+
     expect(result.isError).toBe(true);
-    expect(exec).not.toHaveBeenCalled();
+    expect(putDatText).not.toHaveBeenCalled();
   });
 
-  it("allows empty text when confirm_wipe is true (reaches the bridge)", async () => {
-    const exec = vi.fn(async () => ({
-      stdout: JSON.stringify({
-        dat: "/project1/mydat",
-        old_length: 42,
-        new_length: 0,
-        wiped: true,
-        warnings: [],
-      }),
-    }));
-    const result = await setDatContentImpl(fakeCtx(exec), {
-      dat_path: "/project1/mydat",
-      text: "",
-      confirm_wipe: true,
-    });
-    expect(result.isError).toBeFalsy();
-    expect(exec).toHaveBeenCalledOnce();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Happy path — payload round-trip and friendly summary
-// ---------------------------------------------------------------------------
-describe("setDatContentImpl (MSW bridge)", () => {
-  it("carries dat_path and text through the payload and emits a friendly summary", async () => {
-    let capturedScript = "";
+  it("writes through the typed DAT text endpoint and never calls exec", async () => {
+    let putBody: { text?: string } | null = null;
+    let execCalled = false;
     server.use(
-      http.post(`${TD_BASE}/api/exec`, async ({ request }) => {
-        const body = (await request.json()) as { script: string };
-        capturedScript = body.script;
+      http.put(`${TD_BASE}/api/nodes/:seg/text`, async ({ request }) => {
+        putBody = (await request.json()) as { text?: string };
         return HttpResponse.json({
           ok: true,
-          data: {
-            result: null,
-            stdout: JSON.stringify({
-              dat: "/project1/mytext1",
-              old_length: 10,
-              new_length: 30,
-              wiped: false,
-              warnings: [],
-            }),
-          },
+          data: { path: "/project1/mytext1", old_length: 10, new_length: 23 },
         });
+      }),
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execCalled = true;
+        return HttpResponse.json({ ok: true, data: { result: null, stdout: "{}" } });
       }),
     );
 
@@ -153,37 +93,21 @@ describe("setDatContentImpl (MSW bridge)", () => {
     });
 
     expect(result.isError).toBeFalsy();
-
-    // Decode the embedded payload to assert what was sent to TD
-    const payload = decodePayload(capturedScript);
-    expect(payload.dat).toBe("/project1/mytext1");
-    expect(payload.text).toBe("print('hello from TD')\n");
-
-    // The friendly summary shows new_length, dat path, and old_length
-    const textBlock = result.content[0];
-    expect(textBlock?.type).toBe("text");
-    const summary = (textBlock as { type: "text"; text: string }).text;
-    expect(summary).toContain("30 char(s)");
+    expect(execCalled).toBe(false);
+    expect(putBody).toEqual({ text: "print('hello from TD')\n" });
+    const summary = (result.content[0] as { type: "text"; text: string }).text;
+    expect(summary).toContain("23 char(s)");
     expect(summary).toContain("/project1/mytext1");
     expect(summary).toContain("was 10");
     expect(summary).not.toContain(", wiped");
   });
 
-  it("appends ', wiped' to the summary when the DAT was intentionally cleared", async () => {
+  it("reports an intentional wipe from the typed endpoint result", async () => {
     server.use(
-      http.post(`${TD_BASE}/api/exec`, () =>
+      http.put(`${TD_BASE}/api/nodes/:seg/text`, () =>
         HttpResponse.json({
           ok: true,
-          data: {
-            result: null,
-            stdout: JSON.stringify({
-              dat: "/project1/mytext1",
-              old_length: 55,
-              new_length: 0,
-              wiped: true,
-              warnings: [],
-            }),
-          },
+          data: { path: "/project1/mytext1", old_length: 55, new_length: 0 },
         }),
       ),
     );
@@ -195,33 +119,23 @@ describe("setDatContentImpl (MSW bridge)", () => {
     });
 
     expect(result.isError).toBeFalsy();
-    const textBlock = result.content[0] as { type: "text"; text: string };
-    expect(textBlock.text).toContain(", wiped");
+    const text = (result.content[0] as { type: "text"; text: string }).text;
+    expect(text).toContain(", wiped");
   });
-});
 
-// ---------------------------------------------------------------------------
-// Fatal bridge error — isError, no throw
-// ---------------------------------------------------------------------------
-describe("fatal bridge error", () => {
-  it("returns isError when bridge reports the path is not a DAT and does not throw", async () => {
+  it("surfaces not-a-DAT validation without exec fallback", async () => {
+    let execCalled = false;
     server.use(
-      http.post(`${TD_BASE}/api/exec`, () =>
-        HttpResponse.json({
-          ok: true,
-          data: {
-            result: null,
-            stdout: JSON.stringify({
-              dat: "/project1/noise1",
-              old_length: 0,
-              new_length: 0,
-              wiped: false,
-              warnings: [],
-              fatal: "/project1/noise1 is not a DAT.",
-            }),
-          },
-        }),
+      http.put(`${TD_BASE}/api/nodes/:seg/text`, () =>
+        HttpResponse.json(
+          { ok: false, error: { message: "/project1/noise1 is not a DAT." } },
+          { status: 400 },
+        ),
       ),
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execCalled = true;
+        return HttpResponse.json({ ok: true, data: { result: null, stdout: "{}" } });
+      }),
     );
 
     const result = await setDatContentImpl(makeCtx(), {
@@ -231,53 +145,33 @@ describe("fatal bridge error", () => {
     });
 
     expect(result.isError).toBe(true);
-    const textBlock = result.content[0] as { type: "text"; text: string };
-    expect(textBlock.text).toContain("not a DAT");
+    expect(execCalled).toBe(false);
+    expect((result.content[0] as { type: "text"; text: string }).text).toContain("not a DAT");
   });
 
-  it("returns isError when the DAT path is not found and does not throw", async () => {
+  it("surfaces a missing typed text route as stale bridge failure without exec fallback", async () => {
+    let execCalled = false;
     server.use(
-      http.post(`${TD_BASE}/api/exec`, () =>
-        HttpResponse.json({
-          ok: true,
-          data: {
-            result: null,
-            stdout: JSON.stringify({
-              dat: "/project1/nope",
-              old_length: 0,
-              new_length: 0,
-              wiped: false,
-              warnings: [],
-              fatal: "DAT not found: /project1/nope",
-            }),
-          },
-        }),
+      http.put(`${TD_BASE}/api/nodes/:seg/text`, () =>
+        HttpResponse.json(
+          { ok: false, error: { message: "Unsupported PUT /api/nodes/project1/mytext1/text" } },
+          { status: 404 },
+        ),
       ),
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execCalled = true;
+        return HttpResponse.json({ ok: true, data: { result: null, stdout: "{}" } });
+      }),
     );
 
     const result = await setDatContentImpl(makeCtx(), {
-      dat_path: "/project1/nope",
+      dat_path: "/project1/mytext1",
       text: "hello",
       confirm_wipe: false,
     });
 
     expect(result.isError).toBe(true);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// buildSetDatContentScript (unit — no bridge)
-// ---------------------------------------------------------------------------
-describe("buildSetDatContentScript", () => {
-  it("round-trips the payload intact through base64", () => {
-    const payload = { dat: "/project1/td", text: 'print("it works")\n' };
-    const script = buildSetDatContentScript(payload);
-    expect(decodePayload(script)).toEqual(payload);
-  });
-
-  it("handles strings with quotes, newlines, and unicode without breaking Python", () => {
-    const payload = { dat: "/p/d", text: 'x = "hello"\n# üñícode\n' };
-    const script = buildSetDatContentScript(payload);
-    expect(decodePayload(script)).toEqual(payload);
+    expect(execCalled).toBe(false);
+    expect((result.content[0] as { type: "text"; text: string }).text).toContain("Unsupported PUT");
   });
 });

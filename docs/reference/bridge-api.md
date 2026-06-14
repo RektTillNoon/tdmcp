@@ -104,13 +104,23 @@ All responses use the envelope `{ "ok": true, "data": … }` or
 | POST | `/api/exec` | run Python `{script,return_output?}` |
 | POST | `/api/nodes/{path}/method` | call `{method,args?,kwargs?}` |
 | GET | `/api/nodes/{path}/errors` | node errors |
+| GET | `/api/nodes/{path}/runtime` | per-operator runtime telemetry (`include_info_chop?=true`) |
 | GET | `/api/preview/{path}` | TOP as base64 PNG |
 | POST | `/api/batch` | `{operations:[…]}` (create/update/delete/connect) |
 | GET | `/api/network/{path}/errors` | recursive errors |
 | GET | `/api/network/{path}/topology` | nodes + connections |
 | GET | `/api/network/{path}/performance` | cook times |
+| GET | `/api/projects/{path}/analysis` | project cleanup analysis (`recursive?=true|false`) |
+| POST | `/api/inspect_component` | inspect COMP storage/extensions `{path,include_storage?,include_extensions?}` |
+| POST | `/api/storage` | list/get/set/delete COMP storage `{path,action,key?,value?}` |
+| POST | `/api/serialize` | serialize a COMP's immediate children `{path,max_nodes?}` |
 | POST | `/api/connect` | connect `{source_path,target_path,source_output?,target_input?}` (index-aware) |
 | POST | `/api/disconnect` | disconnect `{to_path,from_path?,to_input?}` (by target, optionally by source/input) |
+| POST | `/api/layout` | set network-editor positions `{positions:{"/path":[nodeX,nodeY]}}` |
+| POST | `/api/layout/grid` | place one node in the first free sibling grid cell `{parent_path,node_path}` |
+| POST | `/api/transport` | timeline status/control `{action:"status"|"play"|"pause"|"seek"|"cue"|"rate",frame?,cueName?,rate?}` |
+| GET | `/api/system` | GPU, monitor, native perform-mode, and tdmcp advisory perform-mode snapshot (`include?=gpu,monitors,performMode`) |
+| POST | `/api/perform` | set perform mode `{enabled}` |
 | GET | `/api/nodes/{path}/params?modes=true` | parameter values **+ modes** (`keys?`, `non_default_only?`) |
 | PATCH | `/api/nodes/{path}/params/{param}/mode` | set a parameter's mode `{mode,expr?,value?}` (constant/expression/bind) |
 | GET | `/api/nodes/{path}/text` | read a DAT's text |
@@ -122,8 +132,11 @@ parameter expression/bind writes and DAT text writes require both
 `TDMCP_BRIDGE_ALLOW_EXEC=1` and a non-empty `TDMCP_BRIDGE_TOKEN` in
 TouchDesigner's environment — see [Security](/reference/architecture#security).
 Non-code structured endpoints such as `/api/connect`, `/api/disconnect`,
-`/api/logs`, parameter-mode reads, constant parameter writes and DAT text reads
-remain available with execution disabled.
+`/api/layout`, `/api/projects/{path}/analysis`, `/api/inspect_component`,
+`/api/storage`, `/api/serialize`, `/api/nodes/{path}/runtime`,
+`/api/transport`, `/api/system`, `/api/perform`, `/api/logs`,
+parameter-mode reads, constant parameter writes and DAT text reads remain
+available with execution disabled.
 
 ## Developing the bridge
 

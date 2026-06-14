@@ -56,22 +56,24 @@ class _FakeProject:
 
 
 class _TdPatch:
-    """Swap ``td.gpu``, ``td.app``, ``td.project`` for a test's lifetime."""
+    """Swap ``td.gpu``, ``td.app``, ``td.project`` and ``td.op`` for a test's lifetime."""
 
-    def __init__(self, gpu=None, app=None, project=None):
+    def __init__(self, gpu=None, app=None, project=None, op=None):
         self.gpu = gpu
         self.app = app
         self.project = project
+        self.op = op
 
     def __enter__(self):
         self._saved = (
             getattr(_TD, "gpu", None),
             getattr(_TD, "app", None),
             getattr(_TD, "project", None),
+            getattr(_TD, "op", None),
         )
         # Remove attrs first so getattr-with-default branches actually fire when
         # the test wants the section unavailable.
-        for name in ("gpu", "app", "project"):
+        for name in ("gpu", "app", "project", "op"):
             if hasattr(_TD, name):
                 delattr(_TD, name)
         if self.gpu is not None:
@@ -80,36 +82,43 @@ class _TdPatch:
             _TD.app = self.app
         if self.project is not None:
             _TD.project = self.project
+        if self.op is not None:
+            _TD.op = self.op
         return self
 
     def __exit__(self, *a):
-        for name in ("gpu", "app", "project"):
+        for name in ("gpu", "app", "project", "op"):
             if hasattr(_TD, name):
                 delattr(_TD, name)
-        saved_gpu, saved_app, saved_project = self._saved
+        saved_gpu, saved_app, saved_project, saved_op = self._saved
         if saved_gpu is not None:
             _TD.gpu = saved_gpu
         if saved_app is not None:
             _TD.app = saved_app
         if saved_project is not None:
             _TD.project = saved_project
+        if saved_op is not None:
+            _TD.op = saved_op
 
 
 class SystemInfoTests(unittest.TestCase):
     def test_all_sections_default(self):
+        root = _FakeRoot(initial=True)
         with _TdPatch(
             gpu=_FakeGpu(),
             app=_FakeApp(monitors=[_FakeMonitor(primary=True), _FakeMonitor(width=2560)]),
             project=_FakeProject(perform_mode=False),
+            op=lambda _p: root,
         ):
             out = ss.get_system_info()
-        self.assertEqual(set(out.keys()), {"gpu", "monitors", "performMode"})
+        self.assertEqual(set(out.keys()), {"gpu", "monitors", "performMode", "tdmcpPerformMode"})
         self.assertEqual(out["gpu"]["name"], "RTX 4090")
         self.assertEqual(out["gpu"]["memory"], 24576)
         self.assertEqual(len(out["monitors"]), 2)
         self.assertTrue(out["monitors"][0]["isPrimary"])
         self.assertEqual(out["monitors"][1]["width"], 2560)
         self.assertEqual(out["performMode"], False)
+        self.assertEqual(out["tdmcpPerformMode"], True)
 
     def test_include_subset_only_gpu(self):
         with _TdPatch(gpu=_FakeGpu(), app=_FakeApp(), project=_FakeProject()):
@@ -151,11 +160,14 @@ class SystemInfoTests(unittest.TestCase):
         with _TdPatch():  # no td.project
             out = ss.get_system_info(include=["performMode"])
         self.assertIsNone(out["performMode"])
+        self.assertIsNone(out["tdmcpPerformMode"])
 
     def test_perform_mode_true(self):
-        with _TdPatch(project=_FakeProject(perform_mode=True)):
+        root = _FakeRoot(initial=False)
+        with _TdPatch(project=_FakeProject(perform_mode=True), op=lambda _p: root):
             out = ss.get_system_info(include=["performMode"])
         self.assertEqual(out["performMode"], True)
+        self.assertEqual(out["tdmcpPerformMode"], False)
 
     def test_one_section_failing_does_not_kill_others(self):
         # td.app.monitors raises -> monitors error sentinel; gpu still returns.

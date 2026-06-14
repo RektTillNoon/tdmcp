@@ -56,13 +56,16 @@ policies; tdmcp itself does not send your data to them or anyone else at runtime
 
 ## Security
 
-The TouchDesigner bridge executes Python inside your own TouchDesigner process and
-listens on `127.0.0.1:9980`. You stay in control of access:
+The TouchDesigner bridge runs inside your own TouchDesigner process. Its Web
+Server DAT listens on the configured bridge port, typically `9980`, on all
+network interfaces. You stay in control of access:
 
 - require a bearer token by setting `TDMCP_BRIDGE_TOKEN` (on both the server and
-  TouchDesigner), and/or
-- disable the code-execution endpoints by setting `TDMCP_BRIDGE_ALLOW_EXEC=0` in
-  TouchDesigner's environment.
+  TouchDesigner);
+- leave code-bearing endpoints disabled by default, or explicitly enable them
+  with both `TDMCP_BRIDGE_ALLOW_EXEC=1` and a non-empty
+  `TDMCP_BRIDGE_TOKEN`; and
+- firewall the bridge port to localhost on shared or untrusted networks.
 
 See the [architecture reference](/reference/architecture) and
 [environment variables](/reference/environment) for the full security model.

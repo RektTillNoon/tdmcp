@@ -258,8 +258,7 @@ export async function createNprFilterImpl(ctx: ToolContext, args: CreateNprFilte
 
       await ctx.client.executePythonScript(setup, false);
 
-      // Wiring: select → glsl → null. connectNodes() tries the first-class
-      // /api/connect endpoint and falls back to Python on the bridge side.
+      // Wiring: select → glsl → null through the first-class /api/connect route.
       await connectNodesViaBridge(ctx.client, select.path, glsl.path, 0, 0);
       await connectNodesViaBridge(ctx.client, glsl.path, out.path, 0, 0);
 

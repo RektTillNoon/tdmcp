@@ -27,6 +27,12 @@ config stay simple. Every variable is optional and has a sensible default.
 | `TDMCP_PROFILE` | _(unset)_ | Optional profile name inside the selected config file (`profiles.<name>`), whether that file is set with `TDMCP_CONFIG_FILE` or found through the default search paths. File base values load first, profile values override them, env vars override both. |
 | `TDMCP_VAULT_PATH` | _(unset)_ | Absolute path to an Obsidian vault (a folder of Markdown notes). Enables the [vault tools](/reference/tools#obsidian-vault); a leading `~/` is expanded. Leave unset to disable them. |
 
+## Agent fanout (`tdmcp-agent fanout`)
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `TDMCP_FANOUT_TOKEN` | _(unset)_ | Optional bearer token sent to each trusted `tdmcp-agent fanout` target. The CLI refuses to forward it to non-loopback targets unless `--allow-remote-token` is passed; pipe a one-off token with `--token-stdin` instead of putting it in argv. |
+
 ## Local copilot (`tdmcp chat`)
 
 These configure the [local LLM copilot](/reference/cli#local-copilot-tdmcp-chat).

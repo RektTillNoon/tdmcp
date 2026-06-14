@@ -17,12 +17,16 @@ from mcp.services import (
     analysis_service,
     api_service,
     batch_service,
+    component_inspect_service,
     connect_service,
     custom_params_service,
     log_service,
     param_text_service,
     preview_service,
     project_analysis_service,
+    runtime_service,
+    serialize_service,
+    storage_service,
     system_service,
     transport_service,
 )
@@ -327,6 +331,45 @@ def _route_post_root(rest, body):
         _require(body, "enabled")
         return system_service.set_perform_mode(_as_bool(body["enabled"], "enabled"))
 
+    if rest == ["serialize"]:
+        # Read-only network serialization — survives ALLOW_EXEC=0 and replaces
+        # serialize_network's legacy whole-script /api/exec walk.
+        _require(body, "path")
+        return serialize_service.serialize_network(body["path"], body.get("max_nodes", 200))
+
+    if rest == ["inspect_component"]:
+        # Read-only COMP storage/extension inspection — survives ALLOW_EXEC=0.
+        _require(body, "path")
+        return component_inspect_service.inspect_component(
+            body["path"],
+            include_storage=_as_bool(body.get("include_storage", True), "include_storage"),
+            include_extensions=_as_bool(body.get("include_extensions", True), "include_extensions"),
+        )
+
+    if rest == ["storage"]:
+        # Typed COMP storage CRUD — survives ALLOW_EXEC=0 because it never runs
+        # arbitrary caller code. Value semantics are JSON-only so the bridge
+        # envelope stays serializable.
+        _require(body, "path", "action")
+        return storage_service.manage_storage(
+            body["path"],
+            body["action"],
+            key=body.get("key"),
+            value=body.get("value"),
+        )
+
+    if rest == ["layout", "grid"]:
+        # First-free-cell placement for just-created nodes — survives ALLOW_EXEC=0.
+        _require(body, "parent_path", "node_path")
+        return api_service.place_node_in_grid(body["parent_path"], body["node_path"])
+
+    if rest == ["layout"]:
+        # Network-editor layout metadata — survives ALLOW_EXEC=0. This replaces
+        # legacy raw-Python position snippets for arrange_network and generated
+        # graph tidying.
+        _require(body, "positions")
+        return api_service.set_node_positions(body["positions"])
+
     # Batched read_parameter_modes — must match before the nodes/<path…>/params
     # branch (no <path> segments here so no real conflict, but be explicit).
     if rest == ["param_modes", "batch"]:
@@ -367,6 +410,11 @@ def _route_node_special(method, rest, query, body):
         return api_service.get_node_errors(_node_path(rest[1:-1]), recursive=False)
     if rest[-1] == "custom_params" and method == "GET":
         return custom_params_service.get_custom_params(_node_path(rest[1:-1]))
+    if rest[-1] == "runtime" and method == "GET":
+        return runtime_service.get_node_runtime(
+            _node_path(rest[1:-1]),
+            include_info_chop=_qs(query, "include_info_chop") == "true",
+        )
     if rest[-1] == "params" and method == "GET" and _qs(query, "modes") == "true":
         return param_text_service.read_param_modes(
             _node_path(rest[1:-1]),

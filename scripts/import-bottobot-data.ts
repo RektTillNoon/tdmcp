@@ -1,7 +1,7 @@
 /**
  * Imports the TouchDesigner knowledge base from `@bottobot/td-mcp` into
- * `src/knowledge/data/`. Safe to re-run. If the package is missing, writes an
- * empty-but-valid structure and exits 0 (build/test must never break on this).
+ * `src/knowledge/data/`. Safe to re-run. If the package is missing but the
+ * checked-in snapshot exists, leaves it intact and exits 0.
  *
  *   npm run import:bottobot
  */
@@ -58,6 +58,16 @@ function readExistingMeta(): {
   }
 }
 
+function hasExistingKnowledge(): boolean {
+  return (
+    existsSync(join(outDir, "operators", "index.json")) &&
+    existsSync(join(outDir, "python-api", "index.json")) &&
+    existsSync(join(outDir, "tutorials", "index.json")) &&
+    existsSync(join(outDir, "patterns.json")) &&
+    existsSync(join(outDir, "glsl.json"))
+  );
+}
+
 function listJson(dir: string): string[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((f) => f.endsWith(".json") && f !== "index.json");
@@ -88,10 +98,14 @@ function main(): void {
   const bb = bottobotPackageDir();
   const existingMeta = readExistingMeta();
   if (!bb) {
-    console.warn(
-      "[import] @bottobot/td-mcp not found. Run `npm install @bottobot/td-mcp`, then re-run `npm run import:bottobot`.",
-    );
-    console.warn("[import] Wrote empty knowledge structure so build/test still pass.");
+    console.warn("[import] @bottobot/td-mcp not found.");
+    if (hasExistingKnowledge()) {
+      console.warn(
+        "[import] Keeping the existing src/knowledge/data snapshot. To refresh it, temporarily install @bottobot/td-mcp and re-run this command.",
+      );
+      return;
+    }
+    console.warn("[import] No existing knowledge snapshot found; wrote an empty structure.");
     writeEmpty();
     return;
   }

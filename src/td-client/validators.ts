@@ -138,6 +138,30 @@ export const BatchOpResultSchema = z.object({
 export const BatchResultSchema = z.object({ results: z.array(BatchOpResultSchema).default([]) });
 export type TdBatchResult = z.infer<typeof BatchResultSchema>;
 
+// --- Network editor layout (POST /api/layout) ---
+export const LayoutPositionsSchema = z.record(z.string(), z.tuple([z.number(), z.number()]));
+export type TdLayoutPositions = z.infer<typeof LayoutPositionsSchema>;
+
+export const LayoutResultSchema = z.object({
+  count: z.number().int().nonnegative().default(0),
+  updated: z
+    .array(z.object({ path: z.string(), nodeX: z.number(), nodeY: z.number() }))
+    .default([]),
+  missing: z.array(z.string()).default([]),
+  failed: z.array(z.object({ path: z.string(), error: z.string() })).default([]),
+});
+export type TdLayoutResult = z.infer<typeof LayoutResultSchema>;
+
+export const GridPlacementResultSchema = z.object({
+  path: z.string(),
+  parent: z.string(),
+  nodeX: z.number(),
+  nodeY: z.number(),
+  cell: z.tuple([z.number().int(), z.number().int()]),
+  occupied: z.number().int().nonnegative().default(0),
+});
+export type TdGridPlacementResult = z.infer<typeof GridPlacementResultSchema>;
+
 /** Input shape for creating a node (used by the client and Layer 3 tool). */
 export const CreateNodeInputSchema = z.object({
   parent_path: z.string(),
@@ -288,10 +312,12 @@ export const TransportStateSchema = z.object({
 export type TdTransportState = z.infer<typeof TransportStateSchema>;
 
 // --- System info (GET /api/system) ---
-// Combined gpu/monitors/performMode snapshot for inspect_gpu_and_displays. Every
-// section is optional so a subset request (?include=gpu) or a forward-compat
-// older bridge that omits a field still parses cleanly. Section-level errors
-// surface as {error} dicts (mirrors the legacy exec-stdout shape).
+// Combined gpu/monitors/performMode snapshot for inspect_gpu_and_displays and
+// the preview guard. Every section is optional so a subset request
+// (?include=gpu) or a forward-compat older bridge that omits a field still
+// parses cleanly. Section-level errors surface as {error} dicts (mirrors the
+// legacy exec-stdout shape). `tdmcpPerformMode` is the advisory root-store flag
+// set by POST /api/perform; `performMode` is TouchDesigner's native project flag.
 const SystemMonitorSchema = z.object({
   index: z.number().int(),
   width: z.number().nullable().optional(),
@@ -315,12 +341,12 @@ export const SystemInfoSchema = z.object({
     .union([z.boolean(), z.object({ error: z.string() })])
     .nullable()
     .optional(),
+  tdmcpPerformMode: z.boolean().nullable().optional(),
 });
 export type TdSystemInfo = z.infer<typeof SystemInfoSchema>;
 
 // --- Perform-mode write (POST /api/perform) — survives ALLOW_EXEC=0 ---
-// Superset of the legacy PerformModeReport (adds project_perform_mode_set) so
-// the rewired tool produces the same artist-visible summary on either path.
+// Typed report from system_service.set_perform_mode().
 export const PerformModeStateSchema = z.object({
   enabled: z.boolean(),
   was: z.boolean(),
@@ -332,8 +358,7 @@ export const PerformModeStateSchema = z.object({
 export type TdPerformModeState = z.infer<typeof PerformModeStateSchema>;
 
 // --- Project analysis (GET /api/projects/<path>/analysis) ---
-// Diagnostic walk for analyze_project. Survives ALLOW_EXEC=0. Mirrors the legacy
-// exec-stdout shape so the tool can keep its one result handler. Every list is
+// Diagnostic walk for analyze_project. Survives ALLOW_EXEC=0. Every section is
 // optional + defaultable for forward-compat with older/newer bridges.
 export const ProjectAnalysisSchema = z.object({
   path: z.string().optional(),
@@ -376,6 +401,31 @@ export const ProjectAnalysisSchema = z.object({
 });
 export type TdProjectAnalysis = z.infer<typeof ProjectAnalysisSchema>;
 
+// --- Per-node runtime telemetry (GET /api/nodes/<path>/runtime) ---
+export const NodeRuntimeSchema = z.object({
+  path: z.string(),
+  type: z.string().default(""),
+  family: z.string().optional(),
+  cook_time_ms: z.number().optional(),
+  cook_count: z.number().optional(),
+  last_cook_frame: z.number().optional(),
+  resolution: z.array(z.number()).optional(),
+  num_chans: z.number().optional(),
+  num_samples: z.number().optional(),
+  gpu_memory: z.number().optional(),
+  errors: z.array(z.string()).default([]),
+  warnings: z.array(z.string()).default([]),
+  info_chop: z
+    .object({
+      channels: z.record(z.string(), z.number()).default({}),
+      warnings: z.array(z.string()).default([]),
+    })
+    .optional(),
+  extra: z.record(z.string(), z.unknown()).optional(),
+  fatal: z.string().optional(),
+});
+export type TdNodeRuntime = z.infer<typeof NodeRuntimeSchema>;
+
 // --- Custom-parameter readout (GET /api/nodes/<path>/custom_params) ---
 // Structured endpoint for serialize_network + inspect_component. Every field
 // optional so older bridges (or per-par failures) round-trip cleanly. ``value``
@@ -398,3 +448,70 @@ export const CustomParamsSchema = z.object({
   fatal: z.string().optional(),
 });
 export type TdCustomParams = z.infer<typeof CustomParamsSchema>;
+
+// --- COMP storage/extension inspection (POST /api/inspect_component) ---
+export const ComponentExtensionSchema = z.object({
+  name: z.string(),
+  promoted: z.boolean(),
+  members: z.array(z.string()).default([]),
+});
+
+export const ComponentInspectSchema = z.object({
+  path: z.string(),
+  type: z.string().default(""),
+  storage: z.record(z.string(), z.unknown()).optional(),
+  extensions: z.array(ComponentExtensionSchema).optional(),
+  probe: z.record(z.string(), z.unknown()).optional(),
+  warnings: z.array(z.string()).default([]),
+  fatal: z.string().optional(),
+});
+export type TdComponentInspect = z.infer<typeof ComponentInspectSchema>;
+
+// --- COMP storage CRUD (POST /api/storage) ---
+export const ComponentStorageActionSchema = z.enum(["list", "get", "set", "delete"]);
+export type TdComponentStorageAction = z.infer<typeof ComponentStorageActionSchema>;
+
+export const ComponentStorageSchema = z.object({
+  ok: z.boolean(),
+  data: z.record(z.string(), z.unknown()).nullable().optional(),
+  error: z.string().optional(),
+  warnings: z.array(z.string()).default([]),
+});
+export type TdComponentStorage = z.infer<typeof ComponentStorageSchema>;
+
+// --- Network serialization (POST /api/serialize) ---
+// Structured read-only endpoint for serialize_network's node/param/wire skeleton.
+// Custom parameter definitions stay on GET /api/nodes/<path>/custom_params so
+// there is one canonical endpoint for that concept.
+export const SerializedNetworkParamSchema = z.object({
+  value: z.unknown().optional(),
+  mode: z.string().optional(),
+  expr: z.string().optional(),
+});
+
+export const SerializedNetworkInputSchema = z.object({
+  from: z.string(),
+  out_index: z.number().int(),
+  in_index: z.number().int(),
+});
+
+export const SerializedNetworkNodeSchema = z.object({
+  name: z.string(),
+  type: z.string(),
+  params: z.record(z.string(), SerializedNetworkParamSchema).default({}),
+  inputs: z.array(SerializedNetworkInputSchema).default([]),
+  x: z.number().optional(),
+  y: z.number().optional(),
+  flags: z.record(z.string(), z.boolean()).optional(),
+  comment: z.string().optional(),
+  color: z.array(z.number()).optional(),
+});
+
+export const SerializedNetworkSchema = z.object({
+  root: z.string(),
+  nodes: z.array(SerializedNetworkNodeSchema).default([]),
+  truncated: z.boolean().optional(),
+  warnings: z.array(z.string()).default([]),
+  fatal: z.string().optional(),
+});
+export type TdSerializedNetwork = z.infer<typeof SerializedNetworkSchema>;

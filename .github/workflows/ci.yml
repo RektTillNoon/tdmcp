@@ -30,9 +30,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Import knowledge base
-        run: npm run import:bottobot
-
       - name: Typecheck
         run: npm run typecheck
 

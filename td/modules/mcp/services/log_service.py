@@ -6,9 +6,9 @@ STRING, not a list — the legacy walk's latent bug).
 
 Error DAT columns (confirmed live): source | message | absframe | frame |
 severity | type. We map columns BY HEADER NAME (row 0), not by fixed index, so a
-future column reorder can't silently misalign the data (§7-R6). Falls back to
-{available: False, ...} when the Error DAT is missing (older bridge) so the
-client can use the legacy op-walk.
+future column reorder can't silently misalign the data (§7-R6). Returns
+{available: False, ...} when the Error DAT is missing so the client can report a
+bridge-install issue without executing arbitrary Python.
 
 Pure module of top-level functions. `op` is bound from `td` at import time
 (mirroring api_service.py) so the module imports cleanly off-TD and the test
@@ -120,8 +120,8 @@ def get_logs(
     if dat is None:
         report["available"] = False
         report["warnings"].append(
-            "Error DAT not found at %s; reinstall the bridge to enable structured "
-            "logs (falling back to the op-walk)." % error_dat_path
+            "Error DAT not found at %s; reinstall the bridge to enable structured logs."
+            % error_dat_path
         )
         return report
 

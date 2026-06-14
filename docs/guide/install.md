@@ -114,9 +114,11 @@ With TouchDesigner open and the bridge on, you're ready to
 [make your first visual](/guide/first-visual).
 
 ::: warning One safety note
-The bridge lets Claude run code inside TouchDesigner and listens on port 9980.
-Only use it on a network you trust (like your own computer), not on public Wi-Fi
-without a firewall. Developers can lock it down further — see
+The bridge is a privileged TouchDesigner control surface and listens on port
+9980. Code-bearing routes are off by default and require both
+`TDMCP_BRIDGE_ALLOW_EXEC=1` and a non-empty `TDMCP_BRIDGE_TOKEN` in
+TouchDesigner's environment. Only use it on a network you trust, or firewall the
+port to localhost on shared networks. See
 [Security](/reference/architecture#security).
 :::
 

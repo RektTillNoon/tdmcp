@@ -36,11 +36,9 @@ export async function connectNodesImpl(ctx: ToolContext, args: ConnectNodesArgs)
       // slot to a different live index, and the endpoint reports it.
       const actualInput = result.actualInput ?? args.target_input;
       const packed = result.actualInput !== undefined && result.actualInput !== args.target_input;
-      const note =
-        (result.batchError
-          ? ` Batch connect first failed (${result.batchError}); used the Python fallback.`
-          : "") +
-        (packed ? ` Requested input ${args.target_input} packed to live slot ${actualInput}.` : "");
+      const note = packed
+        ? ` Requested input ${args.target_input} packed to live slot ${actualInput}.`
+        : "";
       return jsonResult(
         `Connected ${args.source_path} → ${args.target_path} (via ${result.method}).${note}`,
         {
@@ -50,7 +48,6 @@ export async function connectNodesImpl(ctx: ToolContext, args: ConnectNodesArgs)
           target_input: args.target_input,
           actual_input: actualInput,
           method: result.method,
-          ...(result.batchError ? { batch_error: result.batchError } : {}),
         },
       );
     },
@@ -63,7 +60,7 @@ export const registerConnectNodes: ToolRegistrar = (server, ctx) => {
     {
       title: "Connect two nodes",
       description:
-        "Wire one node's output connector into another node's input connector inside TouchDesigner, creating a single link between two existing nodes. Uses the bridge's batch endpoint when available and falls back to a Python connect otherwise. Use create_node_chain instead when you are creating several new nodes and want them auto-wired in sequence. Returns the source and target paths, the connector indices used, and which method made the connection.",
+        "Wire one node's output connector into another node's input connector inside TouchDesigner, creating a single link between two existing nodes through the bridge's /api/connect endpoint. Use create_node_chain instead when you are creating several new nodes and want them auto-wired in sequence. Returns the source and target paths, the connector indices used, and the input slot TouchDesigner actually used.",
       inputSchema: connectNodesSchema.shape,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },

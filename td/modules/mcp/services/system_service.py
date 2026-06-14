@@ -1,9 +1,9 @@
 """System info — first-class endpoint for `inspect_gpu_and_displays`.
 
-Returns the combined ``{gpu, monitors, performMode}`` snapshot in a single
-round-trip so the Node-side tool collapses three legacy exec reads into one
-REST call. Pure functions; reach TD globals via ``import td`` INSIDE the
-function so the module imports cleanly off-TD (mirrors
+Returns the combined ``{gpu, monitors, performMode, tdmcpPerformMode}``
+snapshot in a single round-trip so the Node-side tool collapses legacy exec
+reads into one REST call. Pure functions; reach TD globals via ``import td``
+INSIDE the function so the module imports cleanly off-TD (mirrors
 ``mcp/services/transport_service.py``).
 
 Best-effort by section: if `td.gpu`, `app.monitors`, or `project.performMode`
@@ -69,14 +69,26 @@ def _read_perform_mode(td):
         return None
 
 
+def _read_tdmcp_perform_mode(td):
+    """Snapshot the tdmcp advisory perform-mode flag from root storage."""
+    try:
+        op_fn = getattr(td, "op", None)
+        if op_fn is None:
+            return None
+        root = op_fn("/")
+        if root is None:
+            return None
+        return bool(root.fetch("tdmcp_perform_mode", False))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def set_perform_mode(enabled):
     """Toggle perform-mode advisory flag + best-effort native ui/project knobs.
 
-    Promotes the legacy ``/api/exec`` payload of ``set_perform_mode`` to a
-    first-class REST handler so the tool survives ``TDMCP_BRIDGE_ALLOW_EXEC=0``.
-    Returns a report that is a SUPERSET of the legacy ``PerformModeReport``
-    (adds ``project_perform_mode_set``) so the Node tool produces an
-    identical artist-visible summary regardless of which path served it.
+    First-class REST handler used by ``set_perform_mode`` so the tool survives
+    ``TDMCP_BRIDGE_ALLOW_EXEC=0`` and keeps the root-store/UI/project writes in
+    one bridge-owned implementation.
     """
     import td
 
@@ -129,8 +141,10 @@ def get_system_info(include=None):
     """Combined system snapshot for the inspect_gpu_and_displays tool.
 
     ``include`` — optional iterable of section names ("gpu", "monitors",
-    "performMode"); when omitted, all three sections are returned. Unknown
-    section names are ignored (forward-compat with newer Node clients).
+    "performMode"); when omitted, all sections are returned. Unknown section
+    names are ignored (forward-compat with newer Node clients). The performMode
+    section includes both native ``project.performMode`` and the tdmcp advisory
+    root-store flag used to suppress nonessential preview captures.
     """
     import td
 
@@ -142,4 +156,5 @@ def get_system_info(include=None):
         out["monitors"] = _read_monitors(td)
     if "performMode" in want:
         out["performMode"] = _read_perform_mode(td)
+        out["tdmcpPerformMode"] = _read_tdmcp_perform_mode(td)
     return out

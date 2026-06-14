@@ -61,9 +61,32 @@ describe("feedback engine", () => {
   });
 
   it("capturePreview skips nonessential work while perform mode is active", async () => {
+    let execCalls = 0;
     server.use(
-      http.post(`${TD_BASE}/api/exec`, () =>
-        HttpResponse.json({ ok: true, data: { result: null, stdout: '{"perform": true}' } }),
+      http.get(`${TD_BASE}/api/system`, () =>
+        HttpResponse.json({
+          ok: true,
+          data: { performMode: false, tdmcpPerformMode: true },
+        }),
+      ),
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execCalls += 1;
+        return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
+      }),
+    );
+    await expect(capturePreview(client(), "/project1/viz/out1", 320, 180)).rejects.toThrow(
+      /Perform mode is active/,
+    );
+    expect(execCalls).toBe(0);
+  });
+
+  it("capturePreview also skips on native TD perform mode", async () => {
+    server.use(
+      http.get(`${TD_BASE}/api/system`, () =>
+        HttpResponse.json({
+          ok: true,
+          data: { performMode: true, tdmcpPerformMode: false },
+        }),
       ),
     );
     await expect(capturePreview(client(), "/project1/viz/out1", 320, 180)).rejects.toThrow(

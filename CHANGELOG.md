@@ -4,6 +4,65 @@ All notable changes to **tdmcp** are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- **`set_parameter_expression` now requires the typed parameter-mode endpoint.**
+  The TypeScript tool no longer carries the legacy whole-batch `/api/exec`
+  fallback or exported fallback script builder. It writes only through
+  `PATCH /api/nodes/{path}/params/{param}/mode`, preserves fail-forward
+  per-assignment warnings for current-bridge validation/permission failures,
+  and reports a missing route as a stale bridge that should be upgraded.
+- **`tdmcp-agent fanout` no longer accepts bearer tokens in argv.** Use
+  `TDMCP_FANOUT_TOKEN` or pipe the token with `--token-stdin`; non-loopback
+  targets still require `--allow-remote-token` before any bearer token is
+  forwarded.
+- **Custom-parameter inspection now requires the typed bridge endpoint.**
+  `inspect_op_extensions_storage` and `serialize_network` no longer fall back to
+  a second in-script custom-parameter readout when
+  `GET /api/nodes/{path}/custom_params` is missing; they report a stale bridge
+  that should be upgraded or reloaded.
+- **`serialize_network` now requires the typed network serialization endpoint.**
+  The bridge exposes read-only `POST /api/serialize` for node enumeration,
+  parameters with modes/expressions, same-root wires, flags, comments, colors,
+  and node positions. The TypeScript tool no longer runs its main graph walk
+  through `/api/exec`; a missing serialize route is reported as a stale bridge
+  that should be upgraded or reloaded.
+- **`inspect_op_extensions_storage` now requires typed component inspection.**
+  The bridge exposes read-only `POST /api/inspect_component` for COMP storage
+  and extension descriptors, while custom-parameter definitions remain on
+  `GET /api/nodes/{path}/custom_params`. The TypeScript tool no longer runs its
+  storage/extension probe through `/api/exec`; missing inspect or custom-params
+  routes are reported as stale bridges that should be upgraded or reloaded.
+- **`manage_component_storage` now requires the typed storage endpoint.**
+  The bridge exposes `POST /api/storage` for JSON-safe list/get/set/delete
+  operations against COMP storage. The TypeScript tool no longer builds and
+  executes a storage CRUD Python script; a missing storage route is reported as
+  a stale bridge that should be upgraded or reloaded.
+- **`analyze_project` now requires the typed project-analysis endpoint.**
+  The TypeScript tool no longer carries the legacy embedded project-analysis
+  script or falls back to `/api/exec`. It reads only from
+  `GET /api/projects/{path}/analysis`; a missing analysis route is reported as
+  a stale bridge that should be upgraded or reloaded.
+- **`get_td_node_flags` now requires flags-capable node details.**
+  The tool no longer carries its legacy embedded flag/wire inspection script or
+  falls back to `/api/exec`. It reads typed `GET /api/nodes/{path}` details and
+  child listings; a missing flags-capable node detail route is reported as a
+  stale bridge that should be upgraded or reloaded.
+- **`get_node_state_runtime` now requires the typed runtime endpoint.**
+  The bridge exposes `GET /api/nodes/{path}/runtime` for per-operator runtime
+  telemetry: cook timing, cook counts, frame, resolution, CHOP dimensions, GPU
+  memory, cook errors, and optional temporary Info CHOP channels. The TypeScript
+  tool no longer carries its embedded telemetry Python script or falls back to
+  `/api/exec`; a missing runtime route is reported as a stale bridge that should
+  be upgraded or reloaded.
+- **`get_bridge_logs` now requires the typed logs endpoint.**
+  The tool reads structured cook errors and warnings only through
+  `GET /api/logs`, preserving Error DAT warnings when the bridge log DAT is
+  missing. It no longer embeds an operator-walk/textport Python collector or
+  falls back to `/api/exec`; a missing logs route is reported as a stale bridge.
+
 ## [0.9.0] - 2026-06-10
 
 The **hype-scout Round 4 campaign** — the complete external trend-driven
@@ -240,14 +299,14 @@ biome + vitest (3946 pass) + validate:recipes (32) + test:bridge
 - **`auto_repair_loop` (Layer 2)** — driver that scans `get_td_node_errors`, applies safe known-good fixes (param resets, reconnects), and reports a structured repair log. CLI: `tdmcp-agent layer2 auto_repair_loop`. (Live UNVERIFIED: Lookup CHOP table format used for routing.)
 - **`compact_graph_digest` (Layer 3) + `tdmcp://digest/{path}` resource** — token-bounded structural digest of a TD subtree (families, fan-in/out, cook hotspots) usable by the basic-tier local-LLM copilot as a first-choice inspection tool. CLI: `tdmcp-agent digest <path>`. Now registered in `LLM_TOOLS` (basic tier). (Live UNVERIFIED: Info CHOP `total_cooks` channel name.)
 - **`scaffold_recipe_from_network` (vault tool)** — inverse of `apply_recipe`: serialize an existing TD subtree into a `RecipeSchema`-valid JSON template (nodes, connections, exposed controls) and write it into the vault. CLI: `tdmcp-agent vault scaffold_recipe_from_network`.
-- **`POST /api/param_modes/batch` bridge endpoint + `readParameterModesBatch` client** — typed batch read of parameter expression/bind/export modes for many nodes in one round-trip (Zod-validated envelope). Replaces N-way `exec`-loop pattern; falls back to exec on older bridges.
+- **`POST /api/param_modes/batch` bridge endpoint + `readParameterModesBatch` client** — typed batch read of parameter expression/bind/export modes for many nodes in one round-trip (Zod-validated envelope). Replaces N-way `exec`-loop patterns; older bridges fall back only to singular typed parameter-mode reads, not raw exec.
 - **`tdmcp init` CLI** — `tdmcp init [--dry-run] [--yes] [--json]` first-run scaffold for artists: writes a sensible `tdmcp.config.json`, suggests a profile, and prints next-step doctor hints.
 - **`tdmcp ask` CLI** — `tdmcp ask "<question>"` thin shell over the local-LLM copilot (basic-tier tool subset, including the new `compact_graph_digest`) for one-shot questions without launching a chat loop.
 
 #### Changed
 
 - **`create_audio_reactive` — opt-in transient gate + sidechain duck modulation bus.** New flags `transient_gate`, `transient_threshold`, `transient_hold_ms`, `sidechain_duck`, `duck_depth`, `duck_release_ms` add a `transient` `analyzeCHOP` (function=8), `transient_hold` / `duck_env` `filterCHOP`s, a `duck` `mathCHOP`, and merge into a `mod1` `nullCHOP` modulation bus that downstream tools can `bind_to_channel`. **Backward-compat:** all defaults preserve the prior byte-identical container; existing tests, recipes, and CLI callers omitting the new fields keep working (impl now re-parses `z.input<schema>` internally). When `expose_controls=true`, the four new knobs (Transient Threshold, Transient Hold (ms), Duck Depth, Duck Release (ms)) appear on the controls panel. (Live UNVERIFIED: transient detector operator type, Filter CHOP ramp-unit semantics.)
-- **`set_perform_mode` — promoted to typed `POST /api/perform` REST endpoint** with Zod-validated `performMode` snapshot in the response. Exec fallback preserved for older bridges. (Live UNVERIFIED: `project.performMode` writability via the new endpoint.)
+- **`set_perform_mode` — promoted to typed `POST /api/perform` REST endpoint** with a Zod-validated write report in the response. The TypeScript tool now requires the typed route rather than carrying a duplicate exec fallback, and preview capture reads the advisory `tdmcpPerformMode` flag through `GET /api/system`. (Live UNVERIFIED: `project.performMode` writability via the new endpoint.)
 
 #### Internal
 
@@ -372,17 +431,17 @@ QA report `_workspace/04_qa_wave12.md` — all four PR gates green (typecheck, b
   reverse order, applied steps are marked `reverted: true`, and the report
   carries a new `rolled_back: true` flag with a "rolled back" line in the
   summary text. Old reports without the flag remain compatible.
-- **New bridge endpoint `POST /api/transport`** for timeline control
-  (play / pause / seek / cue / rate). Lives in
+- **New bridge endpoint `POST /api/transport`** for timeline status/control
+  (status / play / pause / seek / cue / rate). Lives in
   `td/modules/mcp/services/transport_service.py` with controller wiring in
   `td/modules/mcp/controllers/api_controller.py`. Not gated by
   `TDMCP_BRIDGE_ALLOW_EXEC` — works on a hardened bridge. Client-side
   envelope is `TransportStateSchema` in `src/td-client/validators.ts` and
   `client.controlTimelineTransport(...)` in
-  `src/td-client/touchDesignerClient.ts`. Bridge Python tests: +13
-  (`test_transport_service.py` covers play/pause/seek-clamp/cue
-  known/cue absent/rate/error paths; `test_api_controller.py` adds
-  dispatch + missing-action tests).
+  `src/td-client/touchDesignerClient.ts`. Bridge Python tests cover
+  status/play/pause/seek-clamp/known-cue/missing-cue/rate/error paths;
+  `test_api_controller.py` adds
+  dispatch + missing-action tests.
 
 ### Changed
 
@@ -390,11 +449,11 @@ QA report `_workspace/04_qa_wave12.md` — all four PR gates green (typecheck, b
   release gates, build/upload `tdmcp.mcpb`, and create the GitHub Release. npm
   publish now requires both `TDMCP_AUTO_NPM_PUBLISH=true` and `NPM_TOKEN`, so the
   normal 0.8.2 handoff can keep npm / mcp-publisher as manual follow-up steps.
-- **`control_timeline_transport` now prefers the REST endpoint.**
-  The tool now calls `client.controlTimelineTransport(...)` via
-  `tryEndpoint`, falling back to `executePythonScript` only on endpoint
-  miss. Output shape preserved; existing callers unaffected. Bridge
-  promotion wave-2 (G4 / v1.0 Consolidation).
+- **`control_timeline_transport` now uses the typed REST endpoint.**
+  The tool now calls `client.controlTimelineTransport(...)` directly through
+  `/api/transport`, including a non-mutating `status` action for readiness
+  checks. Output shape preserved; bridge promotion wave-2 (G4 / v1.0
+  Consolidation).
 - **Coverage gate bumped: `functions: 77 → 80`** in `vitest.config.ts`.
   Wave-3 measured Fn 83.60% globally (margin > 3pp); other thresholds
   (statements 84 / branches 70 / lines 85) kept at current values
@@ -443,8 +502,8 @@ QA report `_workspace/04_qa_wave12.md` — all four PR gates green (typecheck, b
   and `loadCanonicalSetlist` JSON failure.
 - **`tests/unit/snapshotTdGraph.test.ts`** — added two assertions for the
   REST promotion: "prefers /api/nodes/:seg/params" (asserts exec was NOT
-  called) and "falls back to /api/exec when the REST endpoint is missing"
-  (asserts exec WAS called).
+  called) and "reports a stale bridge when the REST endpoint is missing"
+  (asserts exec was NOT called).
 
 ### Docs
 
@@ -460,7 +519,7 @@ QA report `_workspace/04_qa_wave12.md` — all four PR gates green (typecheck, b
     declared `sync_external_clock` `mode='tap'` as stable.
   - Removed `repair_network` from the multimodal-LLM-gated bullet in *Out of
     scope* (its remaining hardening is offline rollback-regression testing).
-  - Reconciled the *Planning archive*: parágrafos A.3 e A.6 now reflect that
+  - Reconciled the *Planning archive*: paragraphs A.3 and A.6 now reflect that
     `packages_cli_help_and_completion_parity`, `no_color_flag_is_dead`,
     MediaPipe face/hand/segmentation and `create_strange_attractor` shipped
     in earlier releases; removed the duplicate Round-2 `param_changed_event`
@@ -470,7 +529,7 @@ QA report `_workspace/04_qa_wave12.md` — all four PR gates green (typecheck, b
     `create_lidar_reactive`, `create_volumetric_fire`, TouchEngine headless
     path) into *Out of scope* under explicit Round-3 bullets.
   - Expanded the *v1.0.0 — Consolidation* section with ready/blocked criteria
-    per frente (tool API contract, docs & guides, coverage, recipes, bridge
+    per workstream (tool API contract, docs & guides, coverage, recipes, bridge
     hardening).
 
 ## [0.8.1] - 2026-06-02
@@ -499,8 +558,9 @@ QA report `_workspace/04_qa_wave12.md` — all four PR gates green (typecheck, b
 - **Bridge fallback policy is centralized.** New `tryEndpoint()` keeps the
   endpoint-first / exec-fallback behavior for older TouchDesigner bridges, while
   still surfacing validation errors, connection failures and unrelated throws
-  unchanged. `read_parameter_modes`, `set_dat_content`, `edit_dat_content` and
-  `disconnect_nodes` now share that tested helper.
+  unchanged. `disconnect_nodes` now shares that tested helper. `read_parameter_modes`,
+  graph snapshots, `set_dat_content` and `edit_dat_content` now use their typed
+  bridge routes directly.
 - **Transient GET retries cover bridge 5xx API errors.** Read-only bridge
   requests now retry `TdApiError` responses with status >= 500, matching the
   existing transient retry policy without retrying side-effecting POSTs.
@@ -646,9 +706,9 @@ Tool registry: 270 → 278 (eight new tools above).
   `/api/info`.
 - **MCP resources:** `tdmcp://prompts` is now generated from the real prompt
   registry (removing manual drift), `tdmcp://recipes/search/{query}` searches the
-  recipe catalog, and `tdmcp://cookbook` plus `tdmcp://cookbook/{en|pt}` expose
-  the prompt cookbook as an MCP resource. The npm package now includes the English
-  cookbook Markdown needed by that resource.
+  recipe catalog, and `tdmcp://cookbook` exposes the English prompt cookbook as
+  an MCP resource. The npm package now includes the cookbook Markdown needed by
+  that resource.
 - **Local copilot knobs:** `TDMCP_LLM_TIER`, `TDMCP_LLM_MAX_STEPS`, and
   `TDMCP_LLM_TEMPERATURE` configure the default chat tier, model/tool-loop step
   budget, and sampling temperature. The copilot system prompt now also includes
@@ -993,8 +1053,8 @@ long-running CLI streamers, bringing the registry to **231** tools.
   callbacks + parameters; eliminates raw-Python ceremony.
 - **`profile_cook_cost`** — read-only profiler that samples per-node cook cost
   across N frames and ranks hot spots.
-- **`control_timeline_transport`** — drive TD timeline transport (play/pause/
-  seek/rate/range) as a structured tool instead of raw exec.
+- **`control_timeline_transport`** — read or drive TD timeline transport
+  (status/play/pause/seek/cue/rate) as a structured tool instead of raw exec.
 - **`inspect_gpu_and_displays`** — offline-friendly host GPU + display inventory
   for stage prep + capability sniffing.
 - **`macro_recorder`** — start/stop/list/load tool-call macros to portable JSON
@@ -1205,8 +1265,8 @@ is unset; 0.6.1 is the npm catch-up and folds in the fixes and docs that landed 
 - **Advertised tool count corrected to 179** in the README and docs home page (0.6.0
   added four tools; the hand-written copy still said 175 — the generated tools
   reference was already correct).
-- **PT prompt cookbook** gains the "Componentes reutilizáveis & documentação" section
-  that previously existed only in the English guide.
+- **Prompt cookbook** gains the "Reusable components & documentation" section
+  that previously existed only in one guide.
 - **Release workflow** writes a prominent job-summary banner when `npm publish` is
   skipped (missing `NPM_TOKEN`) or succeeds, so a GitHub-only release can't pass
   unnoticed again.
@@ -1254,14 +1314,15 @@ Expression/Bind mode.
 
 ### Changed
 
-- **`connect_nodes`**, **`disconnect_nodes`**, **`read_parameter_modes`**,
-  **`set_parameter_expression`**, **`edit_dat_content`**, **`set_dat_content`** and
-  **`get_bridge_logs`** now call their dedicated REST endpoint first and **fall back to the
+- **`connect_nodes`**, **`disconnect_nodes`** and **`set_parameter_expression`**
+  now call their dedicated REST endpoint first and **fall back to the
   raw-Python path only when that endpoint is missing on an older bridge** — a current bridge's
-  validation errors surface instead of silently retrying via exec, and connection/timeout
-  errors still propagate — so they work against both current and older bridges. `connect_nodes` now reports the actual
-  packed input slot; `edit_dat_content` refuses to write when the replacement target matches
-  zero or more than one location.
+  validation errors surface instead of silently retrying via exec, and connection/timeout errors
+  still propagate — so they work against both current and older bridges. `read_parameter_modes`,
+  `set_dat_content`, `edit_dat_content` and `get_bridge_logs` use their typed
+  endpoints directly. `connect_nodes` now reports the actual packed input slot;
+  `edit_dat_content` refuses to write when the replacement target matches zero
+  or more than one location.
 
 ### Fixed
 
@@ -1423,8 +1484,8 @@ API on its first live run, and is fail-forward (per-item warnings, never throws)
   via the batch builder. `inspect_op_extensions_storage` (`inspect-comp`): read back a COMP's
   storage, promoted extension members, and custom-parameter definitions (the read side of the
   reusable-component loop). `get_node_state_runtime` (`node-state`): per-operator runtime telemetry
-  (cook time/count, resolution, channels, GPU memory). `get_bridge_logs` (`logs`): recent cook
-  errors/warnings (+ best-effort textport) for less-blind debugging.
+  (cook time/count, resolution, channels, GPU memory). `get_bridge_logs` (`logs`): recent structured
+  cook errors/warnings for less-blind debugging.
 - **Data-driven & dimensional** — `create_replicator` (`replicator`): clone a template COMP per
   Table-DAT row. `multipass_3d_depth` (`multipass-3d`): a 3D scene with a Render + SSAO pass and a
   synthetic Depth output that feeds `create_depth_displacement`/`create_depth_silhouette` without a

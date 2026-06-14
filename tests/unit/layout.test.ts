@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyNodePositions,
   computeDataflowLayout,
   computeLayoutByParent,
   type LayoutEdge,
-  layoutScript,
   type Positions,
   parentOf,
-  placeInGridScript,
+  placeNodeInGrid,
 } from "../../src/tools/layout.js";
 
 /** Reads a node's coordinate, failing loudly if the layout omitted it. */
@@ -89,26 +89,74 @@ describe("computeLayoutByParent", () => {
   });
 });
 
-describe("layoutScript", () => {
-  it("emits Python that assigns nodeX/nodeY for each path", () => {
-    const script = layoutScript({ "/p/a": [0, 0], "/p/b": [200, -140] });
-    expect(script).toContain('"/p/a":[0,0]');
-    expect(script).toContain("_n.nodeX = _xy[0]");
-    expect(script).toContain("_n.nodeY = _xy[1]");
-    expect(script).toContain("if _n is not None:");
+describe("applyNodePositions", () => {
+  it("uses the typed layout endpoint", async () => {
+    const calls: unknown[] = [];
+    const result = await applyNodePositions(
+      {
+        setNodePositions: async (positions) => {
+          calls.push(positions);
+          return {
+            count: 1,
+            missing: ["/p/missing"],
+            failed: [{ path: "/p/bad", error: "locked" }],
+          };
+        },
+      },
+      { "/p/a": [0, 0] },
+    );
+
+    expect(calls).toEqual([{ "/p/a": [0, 0] }]);
+    expect(result).toEqual({
+      count: 1,
+      missing: ["/p/missing"],
+      failed: [{ path: "/p/bad", error: "locked" }],
+    });
+  });
+
+  it("returns an empty report for empty position maps", async () => {
+    let called = false;
+    const result = await applyNodePositions(
+      {
+        setNodePositions: async () => {
+          called = true;
+          return { count: 0, missing: [], failed: [] };
+        },
+      },
+      {},
+    );
+
+    expect(called).toBe(false);
+    expect(result).toEqual({ count: 0, missing: [], failed: [] });
+  });
+
+  it("surfaces typed endpoint failures instead of using raw exec", async () => {
+    await expect(
+      applyNodePositions(
+        {
+          setNodePositions: async () => {
+            throw new Error("layout endpoint missing");
+          },
+        },
+        { "/p/a": [0, 0] },
+      ),
+    ).rejects.toThrow("layout endpoint missing");
   });
 });
 
-describe("placeInGridScript", () => {
-  it("emits Python that tiles a new node into the first free grid cell", () => {
-    const script = placeInGridScript("/project1", "/project1/sys2");
-    expect(script).toContain('_parent = op("/project1")');
-    expect(script).toContain('_new = op("/project1/sys2")');
-    // Occupied cells are derived from every sibling except the new node.
-    expect(script).toContain("_occ = {_cell(_c) for _c in _parent.children if _c is not _new}");
-    // Scans forward to the first free (col, row), wrapping columns after _rows.
-    expect(script).toContain("while (_k // _rows, _k % _rows) in _occ:");
-    expect(script).toContain("_new.nodeX = (_k // _rows) * _cw");
-    expect(script).toContain("_new.nodeY = -((_k % _rows) * _ch)");
+describe("placeNodeInGrid", () => {
+  it("uses the typed grid-placement endpoint", async () => {
+    const calls: Array<[string, string]> = [];
+    await placeNodeInGrid(
+      {
+        placeNodeInGrid: async (parentPath, nodePath) => {
+          calls.push([parentPath, nodePath]);
+        },
+      },
+      "/project1",
+      "/project1/sys2",
+    );
+
+    expect(calls).toEqual([["/project1", "/project1/sys2"]]);
   });
 });

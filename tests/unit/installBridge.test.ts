@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runInstallBridge } from "../../src/cli/installBridge.js";
 
@@ -116,7 +117,7 @@ describe("install-bridge CLI", () => {
     expect(process.exitCode).toBeUndefined();
   });
 
-  it("redacts --token from Textport output and uses it only for verification", async () => {
+  it("rejects --token without echoing the secret", async () => {
     const fetchImpl = vi.fn(async () => okInfoResponse());
     vi.stubGlobal("fetch", fetchImpl);
 
@@ -127,6 +128,23 @@ describe("install-bridge CLI", () => {
       "secret-token",
       "--verify",
     ]);
+
+    expect(result.ok).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(erroredText()).toContain("install-bridge --token is not supported");
+    expect(erroredText()).not.toContain("secret-token");
+    expect(loggedText()).not.toContain("secret-token");
+    expect(process.exitCode).toBe(2);
+  });
+
+  it("redacts stdin token from Textport output and uses it only for verification", async () => {
+    const fetchImpl = vi.fn(async () => okInfoResponse());
+    vi.stubGlobal("fetch", fetchImpl);
+
+    const result = await runInstallBridge(
+      ["--dir", "/tmp/tdmcp-bridge", "--token-stdin", "--verify"],
+      { stdin: Readable.from(["secret-token\n"]) },
+    );
 
     expect(result).toEqual(
       expect.objectContaining({
@@ -142,6 +160,23 @@ describe("install-bridge CLI", () => {
       Authorization: "Bearer secret-token",
     });
     expect(loggedText()).toContain("raw token is intentionally not printed");
+    expect(loggedText()).not.toContain("secret-token");
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("uses injected tokens for internal verification without requiring argv", async () => {
+    const fetchImpl = vi.fn(async () => okInfoResponse());
+    vi.stubGlobal("fetch", fetchImpl);
+
+    const result = await runInstallBridge(["--dir", "/tmp/tdmcp-bridge", "--verify"], {
+      token: "secret-token",
+    });
+
+    expect(result.tokenProvided).toBe(true);
+    expect(fetchInit(fetchImpl)?.headers).toEqual({
+      Authorization: "Bearer secret-token",
+    });
+    expect(JSON.stringify(result)).not.toContain("secret-token");
     expect(loggedText()).not.toContain("secret-token");
     expect(process.exitCode).toBeUndefined();
   });

@@ -296,8 +296,9 @@ describe("postPasses3dImpl", () => {
     }
   });
 
-  it("required color→pass wire failure returns isError (connect endpoint absent, batch+python both fail)", async () => {
+  it("required color→pass wire failure returns isError when /api/connect is absent", async () => {
     const creates: CreatedNodeBody[] = [];
+    let batchCalled = false;
     server.use(
       http.post(`${TD_BASE}/api/nodes`, async ({ request }) => {
         const body = (await request.json()) as CreatedNodeBody;
@@ -310,14 +311,10 @@ describe("postPasses3dImpl", () => {
       }),
       // /api/connect returns 404 — simulates older bridge without the endpoint.
       http.post(`${TD_BASE}/api/connect`, () => HttpResponse.json({ ok: false }, { status: 404 })),
-      // /api/batch connect op fails inside.
-      http.post(`${TD_BASE}/api/batch`, () =>
-        HttpResponse.json({ ok: true, data: { results: [{ ok: false, error: "no such op" }] } }),
-      ),
-      // /api/exec also fails — Python fallback rejects too.
-      http.post(`${TD_BASE}/api/exec`, () =>
-        HttpResponse.json({ ok: false, error: "exec failed" }, { status: 500 }),
-      ),
+      http.post(`${TD_BASE}/api/batch`, () => {
+        batchCalled = true;
+        return HttpResponse.json({ ok: true, data: { results: [{ ok: true }] } });
+      }),
     );
     const result = await postPasses3dImpl(makeCtx(), {
       parent_path: "/project1",
@@ -339,6 +336,7 @@ describe("postPasses3dImpl", () => {
       resolution: [1280, 720],
     });
     expect(result.isError).toBe(true);
+    expect(batchCalled).toBe(false);
   });
 
   it("SSAO/DOF skipped with warning when depth_top absent and color_top is not a render TOP", async () => {

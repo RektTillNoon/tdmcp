@@ -26,12 +26,6 @@ function makeCtx(): ToolContext {
   };
 }
 
-function decodePayload(script: string): Record<string, unknown> {
-  const b64 = /b64decode\("([^"]+)"\)/.exec(script)?.[1];
-  if (!b64) throw new Error("No b64decode payload found");
-  return JSON.parse(Buffer.from(b64, "base64").toString("utf8")) as Record<string, unknown>;
-}
-
 describe("computeTypeDefaults / toCompactNodes (pure)", () => {
   const nodes = [
     { path: "/p/a", type: "noiseTOP", name: "a", parameters: { period: 1, amp: 1 } },
@@ -80,15 +74,17 @@ describe("snapshotTdGraphImpl", () => {
   });
 
   it("compact mode hoists type defaults and marks compact:true", async () => {
-    // Compact mode implies wantModes=true. The default exec mock returns an
-    // empty stdout which would fail JSON parsing and (post-fix) surface as a
-    // real error instead of being silently swallowed; provide a valid empty
-    // parameters payload so the modes read degrades cleanly.
     server.use(
-      http.post(`${TD_BASE}/api/exec`, () =>
+      http.get(`${TD_BASE}/api/nodes/:seg/params`, () =>
         HttpResponse.json({
           ok: true,
-          data: { result: null, stdout: JSON.stringify({ parameters: [] }) },
+          data: {
+            path: "/project1/noise1",
+            type: "noiseTOP",
+            name: "noise1",
+            parameters: [],
+            warnings: [],
+          },
         }),
       ),
     );
@@ -110,23 +106,21 @@ describe("snapshotTdGraphImpl", () => {
   });
 
   it("compact mode preserves reactive parameter state when available", async () => {
-    let capturedScript = "";
+    let query = "";
     server.use(
-      http.post(`${TD_BASE}/api/exec`, async ({ request }) => {
-        const body = (await request.json()) as { script?: string };
-        capturedScript = body.script ?? "";
+      http.get(`${TD_BASE}/api/nodes/:seg/params`, ({ request }) => {
+        query = new URL(request.url).search;
         return HttpResponse.json({
           ok: true,
           data: {
-            result: null,
-            stdout: JSON.stringify({
-              path: "/project1/noise1",
-              parameters: {
-                period: { name: "period", mode: "EXPRESSION", expression: "absTime.seconds" },
-                amplitude: { name: "amplitude", mode: "CONSTANT", value: 1 },
-              },
-              warnings: [],
-            }),
+            path: "/project1/noise1",
+            type: "noiseTOP",
+            name: "noise1",
+            parameters: [
+              { name: "period", mode: "EXPRESSION", expr: "absTime.seconds" },
+              { name: "amplitude", mode: "CONSTANT", value: 1 },
+            ],
+            warnings: [],
           },
         });
       }),
@@ -138,34 +132,32 @@ describe("snapshotTdGraphImpl", () => {
       include_parameter_modes: false,
     });
     expect(result.isError).toBeFalsy();
-    const payload = decodePayload(capturedScript);
-    expect(payload.non_default_only).toBe(true);
+    expect(query).toContain("modes=true");
+    expect(query).toContain("non_default_only=true");
     const data = result.structuredContent as {
       nodes: Array<{ parameter_modes?: Record<string, unknown> }>;
     };
     expect(data.nodes[0]?.parameter_modes).toEqual({
-      period: { name: "period", mode: "EXPRESSION", expression: "absTime.seconds" },
+      period: { name: "period", mode: "EXPRESSION", expr: "absTime.seconds" },
     });
   });
 
   it("non-compact parameter-mode snapshots keep full mode reads", async () => {
-    let capturedScript = "";
+    let query = "";
     server.use(
-      http.post(`${TD_BASE}/api/exec`, async ({ request }) => {
-        const body = (await request.json()) as { script?: string };
-        capturedScript = body.script ?? "";
+      http.get(`${TD_BASE}/api/nodes/:seg/params`, ({ request }) => {
+        query = new URL(request.url).search;
         return HttpResponse.json({
           ok: true,
           data: {
-            result: null,
-            stdout: JSON.stringify({
-              path: "/project1/noise1",
-              parameters: {
-                period: { name: "period", mode: "EXPRESSION", expression: "absTime.seconds" },
-                amplitude: { name: "amplitude", mode: "CONSTANT", value: 1 },
-              },
-              warnings: [],
-            }),
+            path: "/project1/noise1",
+            type: "noiseTOP",
+            name: "noise1",
+            parameters: [
+              { name: "period", mode: "EXPRESSION", expr: "absTime.seconds" },
+              { name: "amplitude", mode: "CONSTANT", value: 1 },
+            ],
+            warnings: [],
           },
         });
       }),
@@ -177,34 +169,31 @@ describe("snapshotTdGraphImpl", () => {
       include_parameter_modes: true,
     });
     expect(result.isError).toBeFalsy();
-    const payload = decodePayload(capturedScript);
-    expect(payload.non_default_only).toBe(false);
+    expect(query).toContain("modes=true");
+    expect(query).not.toContain("non_default_only=true");
     const data = result.structuredContent as {
       nodes: Array<{ parameter_modes?: Record<string, unknown> }>;
     };
     expect(data.nodes[0]?.parameter_modes).toEqual({
-      period: { name: "period", mode: "EXPRESSION", expression: "absTime.seconds" },
+      period: { name: "period", mode: "EXPRESSION", expr: "absTime.seconds" },
       amplitude: { name: "amplitude", mode: "CONSTANT", value: 1 },
     });
   });
 
   it("compact mode also accepts read_parameter_modes array output", async () => {
     server.use(
-      http.post(`${TD_BASE}/api/exec`, () =>
+      http.get(`${TD_BASE}/api/nodes/:seg/params`, () =>
         HttpResponse.json({
           ok: true,
           data: {
-            result: null,
-            stdout: JSON.stringify({
-              path: "/project1/noise1",
-              type: "noiseTOP",
-              name: "noise1",
-              parameters: [
-                { name: "period", mode: "EXPRESSION", expr: "absTime.seconds" },
-                { name: "amplitude", mode: "CONSTANT", value: 1 },
-              ],
-              warnings: [],
-            }),
+            path: "/project1/noise1",
+            type: "noiseTOP",
+            name: "noise1",
+            parameters: [
+              { name: "period", mode: "EXPRESSION", expr: "absTime.seconds" },
+              { name: "amplitude", mode: "CONSTANT", value: 1 },
+            ],
+            warnings: [],
           },
         }),
       ),
@@ -269,25 +258,18 @@ describe("snapshotTdGraphImpl", () => {
     });
   });
 
-  it("falls back to /api/exec when the REST endpoint is missing (older bridge)", async () => {
+  it("surfaces a missing parameter-mode endpoint without falling back to /api/exec", async () => {
     let execCalled = false;
     server.use(
-      // Default 404 stays for /api/nodes/:seg/params, so tryEndpoint falls back.
+      http.get(`${TD_BASE}/api/nodes/:seg/params`, () =>
+        HttpResponse.json(
+          { ok: false, error: { message: "Unsupported GET /api/nodes/project1/noise1/params" } },
+          { status: 404 },
+        ),
+      ),
       http.post(`${TD_BASE}/api/exec`, () => {
         execCalled = true;
-        return HttpResponse.json({
-          ok: true,
-          data: {
-            result: null,
-            stdout: JSON.stringify({
-              path: "/project1/noise1",
-              parameters: {
-                period: { name: "period", mode: "EXPRESSION", expression: "absTime.seconds" },
-              },
-              warnings: [],
-            }),
-          },
-        });
+        return HttpResponse.json({ ok: true, data: { result: null, stdout: "{}" } });
       }),
     );
 
@@ -298,19 +280,11 @@ describe("snapshotTdGraphImpl", () => {
       include_parameter_modes: true,
     });
 
-    expect(result.isError).toBeFalsy();
-    expect(execCalled).toBe(true);
-    const data = result.structuredContent as {
-      nodes: Array<{ parameter_modes?: Record<string, unknown> }>;
-    };
-    expect(data.nodes[0]?.parameter_modes).toEqual({
-      period: { name: "period", mode: "EXPRESSION", expression: "absTime.seconds" },
-    });
+    expect(result.isError).toBe(true);
+    expect(execCalled).toBe(false);
   });
 
-  // Non-404 errors on the REST endpoint must NOT silently fall back to /api/exec —
-  // tryEndpoint only treats endpoint-missing (404) as a fallback signal; anything
-  // else (400/500/etc.) is a real error and should surface as such.
+  // REST endpoint errors must NOT silently fall back to /api/exec.
   it("does not fall back to /api/exec when /api/nodes/:seg/params returns 400", async () => {
     let execCalled = false;
     server.use(
@@ -323,15 +297,14 @@ describe("snapshotTdGraphImpl", () => {
       }),
     );
 
-    await snapshotTdGraphImpl(makeCtx(), {
+    const result = await snapshotTdGraphImpl(makeCtx(), {
       path: "/project1",
       include_params: false,
       compact: false,
       include_parameter_modes: true,
     });
 
-    // The non-404 must surface as an error (or at least not be papered over by
-    // the exec fallback). The critical invariant is exec was NOT called.
+    expect(result.isError).toBe(true);
     expect(execCalled).toBe(false);
   });
 
@@ -350,16 +323,15 @@ describe("snapshotTdGraphImpl", () => {
           },
         }),
       ),
-      http.post(`${TD_BASE}/api/exec`, () =>
+      http.get(`${TD_BASE}/api/nodes/:seg/params`, ({ params }) =>
         HttpResponse.json({
           ok: true,
           data: {
-            result: null,
-            stdout: JSON.stringify({
-              parameters: {
-                period: { name: "period", mode: "CONSTANT", value: 1 },
-              },
-            }),
+            path: decodeURIComponent(String(params.seg ?? "/project1/noise1")),
+            type: "noiseTOP",
+            name: "noise1",
+            parameters: [{ name: "period", mode: "CONSTANT", value: 1 }],
+            warnings: [],
           },
         }),
       ),

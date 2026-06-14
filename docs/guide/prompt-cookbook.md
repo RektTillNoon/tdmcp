@@ -813,10 +813,12 @@ not required.*
 
 <video :src="withBase('/examples/perform-mode-rest-toggle.mp4')" autoplay loop muted playsinline style="width:100%;max-width:480px;border-radius:8px;display:block"></video>
 
-*`set_perform_mode` now prefers the hardened `POST /api/perform` endpoint and
-returns a typed snapshot showing whether the root store, UI perform mode and project
-perform mode were actually set. It still falls back for older bridges, but the
-show-time path is a real REST call.*
+*`set_perform_mode` uses the hardened `POST /api/perform` endpoint and returns a
+typed snapshot showing whether the root store, UI perform mode and project perform
+mode were actually set. Preview capture reads the matching `tdmcpPerformMode`
+state from `GET /api/system`, so the live-show guard still works when arbitrary
+exec is disabled. A missing route means the installed bridge is stale and should
+be upgraded before show-time use.*
 
 > *"Build me an Ableton-style grid of buttons so I can trigger my saved looks live
 > with one tap each."*
@@ -943,10 +945,11 @@ bar — without breaking the v1 dashboard byte-for-byte.*
 
 <video :src="withBase('/examples/transport-rest-cue.mp4')" autoplay loop muted playsinline style="width:100%;max-width:480px;border-radius:8px;display:block"></video>
 
-*`control_timeline_transport` now prefers the new `POST /api/transport` endpoint
-for play / pause / seek / cue / rate and falls back to `executePythonScript` only
-on older bridges. Transport jumps become a real REST call — fast enough to land on
-a downbeat.*
+*`control_timeline_transport` uses the `POST /api/transport` endpoint for
+status / play / pause / seek / cue / rate. `status` reads the current timeline
+state without mutating playback; transport jumps are a real REST call — fast
+enough to land on a downbeat — and require a bridge version that exposes the
+typed route.*
 
 > *"Lock the show to incoming OSC timecode, follow the timeline frame-for-frame, and
 > jump to named cues if the timecode label says chorus or blackout."*
@@ -954,8 +957,8 @@ a downbeat.*
 <video :src="withBase('/examples/timecode-sync-lock.mp4')" autoplay loop muted playsinline style="width:100%;max-width:480px;border-radius:8px;display:block"></video>
 
 *`sync_timecode` wires MTC / LTC / OSC timecode into a normalized CHOP and can drive
-the TD timeline. Pair it with `control_timeline_transport` for explicit play, pause,
-seek, rate and cue commands.*
+the TD timeline. Pair it with `control_timeline_transport` for explicit status,
+play, pause, seek, rate and cue commands.*
 
 > *"Schedule the lobby installation: start the ocean scene every weekday at 09:00,
 > switch to the dusk set at 18:00, and dry-run the schedule first."*

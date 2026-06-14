@@ -3,7 +3,8 @@
 Exercises log_endpoint.get_logs off-TD with a fake Error DAT. The load-bearing
 assertions are (1) columns are mapped BY HEADER NAME, so a reordered header
 still yields correctly-keyed rows (§7-R6), and (2) a missing Error DAT returns
-{available: False, ...} so the client can fall back to the legacy op-walk.
+{available: False, ...} so the client can report an install/reload issue without
+running arbitrary Python.
 
 Stdlib only. Run: `python3 -m unittest discover -s td/tests`.
 """

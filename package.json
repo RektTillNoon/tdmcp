@@ -110,7 +110,6 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.4.15",
-    "@bottobot/td-mcp": "^2.8.0",
     "@types/node": "^25.9.1",
     "@vitest/coverage-v8": "^4.1.7",
     "chokidar": "^4.0.3",
@@ -123,9 +122,6 @@
     "vitest": "^4.1.7"
   },
   "overrides": {
-    "@bottobot/td-mcp": {
-      "cheerio": "1.0.0-rc.12"
-    },
     "vitepress": {
       "vite": "5.4.21"
     },

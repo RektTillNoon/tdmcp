@@ -26,6 +26,9 @@ _STARTED_AT = datetime.now(timezone.utc)
 _STARTED_MONOTONIC = time.monotonic()
 _LAST_HEALTH_AT = _STARTED_AT
 _HEARTBEAT_STALE_AFTER_SECONDS = 10.0
+_GRID_COL_STEP = 260
+_GRID_ROW_STEP = 200
+_GRID_ROWS = 6
 
 
 def op_type(node):
@@ -352,6 +355,118 @@ def update_parameters(path, parameters):
             % (path, op_type(node), ", ".join(sorted(failed)), ", ".join(sorted(applied)) or "none")
         )
     return node_detail(node)
+
+
+def _finite_number(value, field):
+    if isinstance(value, bool):
+        raise ValueError("%s must be a finite number." % field)
+    try:
+        number = float(value)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError("%s must be a finite number." % field) from exc
+    if not math.isfinite(number):
+        raise ValueError("%s must be a finite number." % field)
+    return number
+
+
+def _node_number(node, attr, default=0.0):
+    try:
+        number = float(getattr(node, attr))
+    except Exception:  # noqa: BLE001
+        return default
+    return number if math.isfinite(number) else default
+
+
+def set_node_positions(positions):
+    """Set network-editor node positions without using arbitrary Python exec.
+
+    `positions` is a mapping of absolute node path -> [nodeX, nodeY]. Missing
+    paths are reported instead of raising so stale topology snapshots do not
+    abort the rest of a layout pass.
+    """
+    if not isinstance(positions, dict):
+        raise ValueError("positions must be an object mapping node paths to [nodeX, nodeY].")
+
+    updated = []
+    missing = []
+    failed = []
+    for path, xy in positions.items():
+        if not isinstance(path, str) or not path.startswith("/"):
+            raise ValueError("positions keys must be absolute node paths.")
+        if not isinstance(xy, (list, tuple)) or len(xy) != 2:
+            raise ValueError("positions[%r] must be [nodeX, nodeY]." % path)
+        x = _finite_number(xy[0], "positions[%r][0]" % path)
+        y = _finite_number(xy[1], "positions[%r][1]" % path)
+
+        node = op(path)  # noqa: F821
+        if node is None:
+            missing.append(path)
+            continue
+        try:
+            node.nodeX = x
+            node.nodeY = y
+            updated.append({"path": path, "nodeX": x, "nodeY": y})
+        except Exception as exc:  # noqa: BLE001
+            failed.append({"path": path, "error": str(exc)})
+
+    return {
+        "count": len(updated),
+        "updated": updated,
+        "missing": missing,
+        "failed": failed,
+    }
+
+
+def place_node_in_grid(parent_path, node_path):
+    """Place one node in the first free grid cell among its siblings.
+
+    This is the typed bridge equivalent of the legacy `placeInGridScript` helper,
+    kept as a structured endpoint so generated containers can be laid out while
+    arbitrary exec is disabled.
+    """
+    parent = op(parent_path)  # noqa: F821
+    if parent is None:
+        raise LookupError("Parent not found: %s" % parent_path)
+    node = op(node_path)  # noqa: F821
+    if node is None:
+        raise LookupError("Node not found: %s" % node_path)
+
+    try:
+        children = list(parent.children)
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError("Parent has no readable children: %s" % parent_path) from exc
+    if node not in children:
+        raise ValueError("%s is not a child of %s." % (node_path, parent_path))
+
+    def cell(child):
+        x = _node_number(child, "nodeX")
+        y = _node_number(child, "nodeY")
+        width = _node_number(child, "nodeWidth")
+        height = _node_number(child, "nodeHeight")
+        return (
+            round((x + width / 2.0) / _GRID_COL_STEP),
+            round(-(y + height / 2.0) / _GRID_ROW_STEP),
+        )
+
+    occupied = {cell(child) for child in children if child is not node}
+    index = 0
+    while (index // _GRID_ROWS, index % _GRID_ROWS) in occupied:
+        index += 1
+
+    col = index // _GRID_ROWS
+    row = index % _GRID_ROWS
+    x = col * _GRID_COL_STEP
+    y = -(row * _GRID_ROW_STEP)
+    node.nodeX = x
+    node.nodeY = y
+    return {
+        "path": node.path,
+        "parent": parent.path,
+        "nodeX": x,
+        "nodeY": y,
+        "cell": [col, row],
+        "occupied": len(occupied),
+    }
 
 
 def exec_script(script, return_output=True):

@@ -79,7 +79,7 @@ resources the AI can read on demand:
 
 The knowledge base is committed to the repo, so a fresh clone needs only
 `npm install && npm run build`. `npm run import:bottobot` regenerates it from
-`@bottobot/td-mcp` and is only needed to refresh it.
+a temporary local `@bottobot/td-mcp` install and is only needed to refresh it.
 
 ## Recipes
 

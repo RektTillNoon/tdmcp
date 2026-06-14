@@ -52,10 +52,10 @@ export function friendlyTdError(err: unknown): string {
  * failure come back as HTTP 400 (the bridge's router raises
  * `ValueError("Unsupported <METHOD> <path>")` for an unknown route, and 400 for
  * a bad request); some setups/proxies answer 404. Only the missing-route case
- * may fall back to the exec path — a real validation 400 (e.g. "cannot wire
+ * may use a caller-owned fallback. A real validation 400 (e.g. "cannot wire
  * across containers", "No such parameter", "is not a DAT") must surface so
- * `TDMCP_BRIDGE_ALLOW_EXEC=0` users see the reason and exec-enabled users don't
- * silently run a second implementation after the endpoint already rejected.
+ * callers see the reason and do not silently run a second implementation after
+ * the endpoint already rejected.
  */
 export function isMissingEndpoint(err: unknown): boolean {
   if (!(err instanceof TdApiError)) return false;
@@ -64,15 +64,14 @@ export function isMissingEndpoint(err: unknown): boolean {
 }
 
 /**
- * Canonical "prefer first-class REST endpoint, fall back to the exec path only
- * when the endpoint is absent" wrapper.
+ * Canonical "prefer the newest first-class REST endpoint, then fall back only
+ * when that route is absent" wrapper.
  *
  * Tries `endpoint()` first; if it throws and the error is a missing-endpoint
  * signal (older bridge, route not yet shipped), the result of `fallback()` is
  * returned instead. **Any other error** — a current bridge's validation 400, a
- * connection failure, a timeout — is rethrown unchanged so callers (and
- * `TDMCP_BRIDGE_ALLOW_EXEC=0` setups) see the real reason instead of silently
- * re-running a second implementation.
+ * connection failure, a timeout — is rethrown unchanged so callers see the real
+ * reason instead of silently re-running a second implementation.
  *
  * This replaces the explicit
  * ```
@@ -80,7 +79,8 @@ export function isMissingEndpoint(err: unknown): boolean {
  * catch (err) { if (!isMissingEndpoint(err)) throw err; }
  * return fallback();
  * ```
- * pattern that recurs across layer-3 tools that promoted off exec.
+ * pattern that recurs when a newer typed route can degrade to an older typed
+ * route without changing semantics.
  */
 export async function tryEndpoint<T>(
   endpoint: () => Promise<T>,
@@ -99,6 +99,9 @@ export type {
   CreateNodeInput,
   TdBatchOperation,
   TdBatchResult,
+  TdComponentInspect,
+  TdComponentStorage,
+  TdComponentStorageAction,
   TdConnection,
   TdDeleteResult,
   TdExecResult,
@@ -109,7 +112,9 @@ export type {
   TdNodeErrors,
   TdNodeList,
   TdNodeRef,
+  TdNodeRuntime,
   TdPerformance,
   TdPreview,
+  TdSerializedNetwork,
   TdTopology,
 } from "./validators.js";

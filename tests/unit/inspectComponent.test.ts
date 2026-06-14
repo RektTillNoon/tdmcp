@@ -2,52 +2,38 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { describe, expect, it, vi } from "vitest";
 import { TdApiError } from "../../src/td-client/types.js";
 import {
-  buildInspectScript,
   inspectComponentImpl,
   inspectComponentSchema,
 } from "../../src/tools/layer3/inspectComponent.js";
 import type { ToolContext } from "../../src/tools/types.js";
 import { silentLogger } from "../../src/utils/logger.js";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-interface Payload {
+interface InspectCall {
   path: string;
-  include_storage: boolean;
-  include_extensions: boolean;
-  include_custom_pars: boolean;
-}
-
-function decodePayload(script: string): Payload {
-  const b64 = /b64decode\("([^"]+)"\)/.exec(script)?.[1];
-  if (b64 === undefined) throw new Error("no base64 payload in script");
-  return JSON.parse(Buffer.from(b64, "base64").toString("utf8")) as Payload;
+  includeStorage: boolean;
+  includeExtensions: boolean;
 }
 
 function fakeCtx(
-  exec: ReturnType<typeof vi.fn>,
+  inspectComponent: ReturnType<typeof vi.fn>,
   getCustomParams?: (...args: unknown[]) => Promise<unknown>,
+  executePythonScript = vi.fn(),
 ): ToolContext {
-  // Default getCustomParams to a missing-endpoint TdApiError (404) so legacy
-  // tests that pre-date the wave-9 REST promotion still exercise the in-script
-  // custom_pars readout via the exec fallback.
   const gcp =
     getCustomParams ??
     (async () => {
-      throw new TdApiError("not found", { status: 404 });
+      return {
+        params: [
+          { name: "Speed", page: "Custom", style: "Float", default: 1.0, value: 1.0 },
+          { name: "Enabled", page: "Custom", style: "Toggle", default: true, value: true },
+        ],
+        warnings: [],
+      };
     });
   return {
-    client: { executePythonScript: exec, getCustomParams: gcp },
+    client: { inspectComponent, getCustomParams: gcp, executePythonScript },
     logger: silentLogger,
   } as unknown as ToolContext;
-}
-
-function scriptArg(exec: ReturnType<typeof vi.fn>): string {
-  const s = exec.mock.calls[0]?.[0];
-  if (typeof s !== "string") throw new Error("executePythonScript not called with a string");
-  return s;
 }
 
 function textOf(result: CallToolResult): string {
@@ -57,7 +43,6 @@ function textOf(result: CallToolResult): string {
     .join("\n");
 }
 
-// A full happy-path report from the bridge.
 const FULL_REPORT = {
   path: "/project1/myComp",
   type: "baseCOMP",
@@ -69,171 +54,23 @@ const FULL_REPORT = {
       members: ["Reset", "Tick", "ownerComp"],
     },
   ],
-  custom_pars: [
-    { page: "Custom", name: "Speed", style: "Float", default: 1.0 },
-    { page: "Custom", name: "Enabled", style: "Toggle", default: true },
-  ],
   probe: {
     storage_attr: "storage",
     extensions_attr: "extensions",
-    customPars_attr: "customPars",
   },
   warnings: [],
 };
 
-const okReport = (over: Record<string, unknown> = {}) =>
-  vi.fn(async (_script: string, _capture?: boolean) => ({
-    stdout: JSON.stringify({ ...FULL_REPORT, ...over }),
+const okInspect = (over: Record<string, unknown> = {}) =>
+  vi.fn(async (path: string, includeStorage: boolean, includeExtensions: boolean) => ({
+    ...FULL_REPORT,
+    ...over,
+    path,
+    __call: { path, includeStorage, includeExtensions },
   }));
 
-// Parse args through the schema so all defaults are applied — required because
-// vitest strips types and tsc would catch missing defaulted fields in the impl call.
 const args = (over: Record<string, unknown> = {}) =>
   inspectComponentSchema.parse({ path: "/project1/myComp", ...over });
-
-// ---------------------------------------------------------------------------
-// buildInspectScript — payload round-trip
-// ---------------------------------------------------------------------------
-
-describe("buildInspectScript", () => {
-  it("round-trips all four payload fields via base64", () => {
-    const script = buildInspectScript({
-      path: "/project1/myComp",
-      include_storage: true,
-      include_extensions: false,
-      include_custom_pars: true,
-    });
-    const p = decodePayload(script);
-    expect(p.path).toBe("/project1/myComp");
-    expect(p.include_storage).toBe(true);
-    expect(p.include_extensions).toBe(false);
-    expect(p.include_custom_pars).toBe(true);
-  });
-
-  it("script contains isCOMP guard and defensive probe patterns", () => {
-    const script = buildInspectScript({
-      path: "/p/c",
-      include_storage: true,
-      include_extensions: true,
-      include_custom_pars: true,
-    });
-    // Must guard against a missing op and non-COMP ops.
-    expect(script).toContain("isCOMP");
-    expect(script).toContain("Not found:");
-    // Must probe storage defensively with getattr.
-    expect(script).toContain('getattr(_c, "storage"');
-    // Must probe both extensions list (extensions attr) and ext namespace fallback.
-    expect(script).toContain('getattr(_c, "extensions"');
-    expect(script).toContain('getattr(_c, "ext"');
-    // Must probe customPars and fall back to customPages.
-    expect(script).toContain('getattr(_c, "customPars"');
-    expect(script).toContain('getattr(_c, "customPages"');
-    // probe dict must be written to report.
-    expect(script).toContain('report["probe"]');
-    // Report is emitted as last line of stdout.
-    expect(script).toContain("print(json.dumps(report))");
-  });
-
-  it("does not interpolate the path string directly into Python (uses base64 payload)", () => {
-    const tricky = '/project1/comp with "quotes" and \\backslash';
-    const script = buildInspectScript({
-      path: tricky,
-      include_storage: true,
-      include_extensions: true,
-      include_custom_pars: true,
-    });
-    // The raw tricky string must NOT appear in the script source (it travels via b64).
-    expect(script).not.toContain(tricky);
-    // But decoding the payload recovers it intact.
-    expect(decodePayload(script).path).toBe(tricky);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// inspectComponentImpl — happy path
-// ---------------------------------------------------------------------------
-
-describe("inspectComponentImpl (happy path)", () => {
-  it("calls executePythonScript with capture=true", async () => {
-    const exec = okReport();
-    await inspectComponentImpl(fakeCtx(exec), args());
-    expect(exec.mock.calls[0]?.[1]).toBe(true);
-  });
-
-  it("sends the correct path and all three include flags in the payload", async () => {
-    const exec = okReport();
-    await inspectComponentImpl(
-      fakeCtx(exec),
-      args({ include_storage: true, include_extensions: false, include_custom_pars: true }),
-    );
-    const p = decodePayload(scriptArg(exec));
-    expect(p.path).toBe("/project1/myComp");
-    expect(p.include_storage).toBe(true);
-    expect(p.include_extensions).toBe(false);
-    expect(p.include_custom_pars).toBe(true);
-  });
-
-  it("returns a structuredResult (no isError) with all three sections populated", async () => {
-    const result = await inspectComponentImpl(fakeCtx(okReport()), args());
-    expect(result.isError).toBeFalsy();
-    const sc = (result as { structuredContent?: unknown }).structuredContent as typeof FULL_REPORT;
-    expect(sc).toBeDefined();
-    expect(sc.path).toBe("/project1/myComp");
-    expect(sc.type).toBe("baseCOMP");
-    // Storage section.
-    expect(sc.storage).toMatchObject({ speed: 1.5, label: "fast" });
-    // Extensions section.
-    expect(sc.extensions).toHaveLength(1);
-    expect(sc.extensions[0]?.name).toBe("WidgetExt");
-    expect(sc.extensions[0]?.promoted).toBe(true);
-    expect(sc.extensions[0]?.members).toContain("Reset");
-    // Custom pars section.
-    expect(sc.custom_pars).toHaveLength(2);
-    expect(sc.custom_pars[0]?.name).toBe("Speed");
-    expect(sc.custom_pars[1]?.style).toBe("Toggle");
-    // warnings list.
-    expect(sc.warnings).toEqual([]);
-  });
-
-  it("summary text encodes storage/extension/custom-par counts", async () => {
-    const result = await inspectComponentImpl(fakeCtx(okReport()), args());
-    const text = textOf(result);
-    expect(text).toContain("/project1/myComp");
-    expect(text).toMatch(/2 storage key\(s\)/);
-    expect(text).toMatch(/1 extension\(s\)/);
-    expect(text).toMatch(/2 custom par\(s\)/);
-  });
-
-  it("summary shows zero counts when sections are empty", async () => {
-    const exec = okReport({ storage: {}, extensions: [], custom_pars: [] });
-    const result = await inspectComponentImpl(fakeCtx(exec), args());
-    const text = textOf(result);
-    expect(text).toMatch(/0 storage key\(s\)/);
-    expect(text).toMatch(/0 extension\(s\)/);
-    expect(text).toMatch(/0 custom par\(s\)/);
-  });
-
-  it("carries probe dict in structuredContent", async () => {
-    const result = await inspectComponentImpl(fakeCtx(okReport()), args());
-    const sc = (result as { structuredContent?: Record<string, unknown> }).structuredContent;
-    expect(sc?.probe).toMatchObject({ storage_attr: "storage" });
-  });
-
-  it("surfaces bridge warnings in structuredContent without failing", async () => {
-    const exec = okReport({
-      warnings: ["storage key 'fn': value not JSON-serializable, stored as string."],
-    });
-    const result = await inspectComponentImpl(fakeCtx(exec), args());
-    expect(result.isError).toBeFalsy();
-    const sc = (result as { structuredContent?: { warnings: string[] } }).structuredContent;
-    expect(sc?.warnings).toHaveLength(1);
-    expect(sc?.warnings[0]).toContain("not JSON-serializable");
-  });
-});
-
-// ---------------------------------------------------------------------------
-// inspectComponentImpl — schema defaults
-// ---------------------------------------------------------------------------
 
 describe("inspectComponentSchema defaults", () => {
   it("defaults all three include flags to true", () => {
@@ -259,155 +96,171 @@ describe("inspectComponentSchema defaults", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// inspectComponentImpl — fatal / no-throw guarantees
-// ---------------------------------------------------------------------------
+describe("inspectComponentImpl - typed endpoint happy path", () => {
+  it("calls /api/inspect_component through the client and never calls /api/exec", async () => {
+    const inspect = okInspect();
+    const exec = vi.fn();
+    const result = await inspectComponentImpl(fakeCtx(inspect, undefined, exec), args());
 
-describe("inspectComponentImpl (fatal + no-throw)", () => {
+    expect(result.isError).toBeFalsy();
+    expect(inspect).toHaveBeenCalledWith("/project1/myComp", true, true);
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it("passes storage and extension include flags to the typed endpoint", async () => {
+    const inspect = okInspect({ storage: undefined, extensions: undefined });
+    await inspectComponentImpl(
+      fakeCtx(inspect),
+      args({ include_storage: false, include_extensions: false }),
+    );
+
+    const call = inspect.mock.results[0]?.value;
+    await expect(call).resolves.toMatchObject({
+      __call: {
+        path: "/project1/myComp",
+        includeStorage: false,
+        includeExtensions: false,
+      } satisfies InspectCall,
+    });
+  });
+
+  it("returns structured storage, extensions, custom params, probe and warnings", async () => {
+    const result = await inspectComponentImpl(fakeCtx(okInspect()), args());
+    expect(result.isError).toBeFalsy();
+    const sc = result.structuredContent as typeof FULL_REPORT & {
+      custom_pars?: Array<{ page: string; name: string; style: string; default?: unknown }>;
+    };
+    expect(sc.path).toBe("/project1/myComp");
+    expect(sc.type).toBe("baseCOMP");
+    expect(sc.storage).toMatchObject({ speed: 1.5, label: "fast" });
+    expect(sc.extensions).toHaveLength(1);
+    expect(sc.extensions[0]?.name).toBe("WidgetExt");
+    expect(sc.extensions[0]?.promoted).toBe(true);
+    expect(sc.extensions[0]?.members).toContain("Reset");
+    expect(sc.custom_pars).toEqual([
+      { page: "Custom", name: "Speed", style: "Float", default: 1.0 },
+      { page: "Custom", name: "Enabled", style: "Toggle", default: true },
+    ]);
+    expect(sc.probe).toMatchObject({
+      storage_attr: "storage",
+      extensions_attr: "extensions",
+      custom_params_endpoint: "ok",
+    });
+    expect(sc.warnings).toEqual([]);
+  });
+
+  it("summary text encodes storage/extension/custom-par counts", async () => {
+    const result = await inspectComponentImpl(fakeCtx(okInspect()), args());
+    const text = textOf(result);
+    expect(text).toContain("/project1/myComp");
+    expect(text).toMatch(/2 storage key\(s\)/);
+    expect(text).toMatch(/1 extension\(s\)/);
+    expect(text).toMatch(/2 custom par\(s\)/);
+  });
+
+  it("summary shows zero counts when sections are empty", async () => {
+    const inspect = okInspect({ storage: {}, extensions: [] });
+    const getCustomParams = vi.fn(async () => ({ params: [], warnings: [] }));
+    const result = await inspectComponentImpl(fakeCtx(inspect, getCustomParams), args());
+    const text = textOf(result);
+    expect(text).toMatch(/0 storage key\(s\)/);
+    expect(text).toMatch(/0 extension\(s\)/);
+    expect(text).toMatch(/0 custom par\(s\)/);
+  });
+
+  it("surfaces bridge warnings in structuredContent without failing", async () => {
+    const inspect = okInspect({
+      warnings: ["storage key 'fn': value not JSON-serializable, stored as string."],
+    });
+    const result = await inspectComponentImpl(fakeCtx(inspect), args());
+    expect(result.isError).toBeFalsy();
+    const sc = result.structuredContent as { warnings: string[] };
+    expect(sc.warnings).toHaveLength(1);
+    expect(sc.warnings[0]).toContain("not JSON-serializable");
+  });
+});
+
+describe("inspectComponentImpl - fatal and no-throw guarantees", () => {
   it("returns isError when report.fatal is set (COMP not found)", async () => {
-    const exec = vi.fn(async () => ({
-      stdout: JSON.stringify({
-        path: "/project1/missing",
-        type: "",
-        warnings: [],
-        fatal: "Not found: /project1/missing",
-      }),
-    }));
-    const result = await inspectComponentImpl(fakeCtx(exec), args({ path: "/project1/missing" }));
+    const inspect = okInspect({
+      path: "/project1/missing",
+      type: "",
+      warnings: [],
+      fatal: "Not found: /project1/missing",
+    });
+    const result = await inspectComponentImpl(
+      fakeCtx(inspect),
+      args({ path: "/project1/missing" }),
+    );
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("Not found");
   });
 
   it("returns isError when report.fatal is set (not a COMP)", async () => {
-    const exec = vi.fn(async () => ({
-      stdout: JSON.stringify({
-        path: "/project1/noise1",
-        type: "noiseTOP",
-        warnings: [],
-        fatal: "/project1/noise1 is not a COMP.",
-      }),
-    }));
-    const result = await inspectComponentImpl(fakeCtx(exec), args({ path: "/project1/noise1" }));
+    const inspect = okInspect({
+      path: "/project1/noise1",
+      type: "noiseTOP",
+      warnings: [],
+      fatal: "/project1/noise1 is not a COMP.",
+    });
+    const result = await inspectComponentImpl(fakeCtx(inspect), args({ path: "/project1/noise1" }));
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("is not a COMP");
   });
 
-  it("never throws when the bridge call rejects — returns isError instead", async () => {
-    const exec = vi.fn(async () => {
+  it("never throws when the typed bridge call rejects", async () => {
+    const inspect = vi.fn(async () => {
       throw new Error("connection refused");
     });
-    // Must not throw — any exception here would propagate and fail the test.
-    const result = await inspectComponentImpl(fakeCtx(exec), args());
+    const result = await inspectComponentImpl(fakeCtx(inspect), args());
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("connection refused");
   });
 
-  it("never throws when the bridge returns empty stdout — returns isError instead", async () => {
-    const exec = vi.fn(async () => ({ stdout: "" }));
-    // Must not throw — parsePythonReport throws on empty stdout; guardTd catches it.
-    const result = await inspectComponentImpl(fakeCtx(exec), args());
+  it("reports a stale bridge when the inspect endpoint is absent", async () => {
+    const inspect = vi.fn(async () => {
+      throw new TdApiError("Unsupported POST /api/inspect_component", { status: 404 });
+    });
+    const exec = vi.fn();
+    const result = await inspectComponentImpl(fakeCtx(inspect, undefined, exec), args());
+
     expect(result.isError).toBe(true);
+    expect(exec).not.toHaveBeenCalled();
+    const text = textOf(result);
+    expect(text).toContain("POST /api/inspect_component");
+    expect(text).toContain("upgrade or reload");
   });
 });
 
-// ---------------------------------------------------------------------------
-// inspectComponentImpl — flag combinations
-// ---------------------------------------------------------------------------
+describe("inspectComponentImpl - custom parameter enrichment", () => {
+  it("skips custom-params fanout when include_custom_pars=false", async () => {
+    const inspect = okInspect();
+    const getCustomParams = vi.fn();
+    const result = await inspectComponentImpl(
+      fakeCtx(inspect, getCustomParams),
+      args({ include_custom_pars: false }),
+    );
 
-describe("inspectComponentImpl (flag combinations)", () => {
-  it("passes include_storage=false in payload when disabled", async () => {
-    const exec = okReport({ storage: undefined });
-    await inspectComponentImpl(fakeCtx(exec), args({ include_storage: false }));
-    const p = decodePayload(scriptArg(exec));
-    expect(p.include_storage).toBe(false);
-  });
-
-  it("passes include_extensions=false in payload when disabled", async () => {
-    const exec = okReport({ extensions: undefined });
-    await inspectComponentImpl(fakeCtx(exec), args({ include_extensions: false }));
-    const p = decodePayload(scriptArg(exec));
-    expect(p.include_extensions).toBe(false);
-  });
-
-  it("passes include_custom_pars=false in payload when disabled", async () => {
-    const exec = okReport({ custom_pars: undefined });
-    await inspectComponentImpl(fakeCtx(exec), args({ include_custom_pars: false }));
-    const p = decodePayload(scriptArg(exec));
-    expect(p.include_custom_pars).toBe(false);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// wave-9 — REST custom_params endpoint promotion (partial, custom_pars only)
-// ---------------------------------------------------------------------------
-
-describe("inspectComponentImpl — REST custom_params promotion", () => {
-  // Skeleton report the exec script returns when skip_custom_in_script=true.
-  const skeleton = (over: Record<string, unknown> = {}) => ({
-    path: "/project1/myComp",
-    type: "baseCOMP",
-    storage: { speed: 1.5 },
-    extensions: [],
-    probe: { storage_attr: "storage" },
-    warnings: [],
-    ...over,
-  });
-
-  it("REST-first: prefers /custom_params endpoint and skips the in-script readout", async () => {
-    const exec = vi.fn(async () => ({ stdout: JSON.stringify(skeleton()) }));
-    const getCustomParams = vi.fn(async () => ({
-      params: [
-        { name: "Speed", page: "Custom", style: "Float", default: 1.0, value: 1.0 },
-        { name: "Enabled", page: "Custom", style: "Toggle", default: true, value: true },
-      ],
-      warnings: [],
-    }));
-    const result = await inspectComponentImpl(fakeCtx(exec, getCustomParams), args());
     expect(result.isError).toBeFalsy();
-    // Exec called exactly once (no fallback after REST success).
-    expect(exec).toHaveBeenCalledTimes(1);
-    // Exec payload instructed the script to SKIP the in-script custom_pars readout.
-    const payload = decodePayload(scriptArg(exec)) as Payload & {
-      skip_custom_in_script?: boolean;
-    };
-    expect(payload.skip_custom_in_script).toBe(true);
-    // REST called once with the inspected path.
-    expect(getCustomParams).toHaveBeenCalledTimes(1);
-    expect(getCustomParams).toHaveBeenCalledWith("/project1/myComp");
-    // The mapped CustomParEntry shape (page/name/style/default) lands intact.
-    const sc = result.structuredContent as {
-      custom_pars?: Array<{ page: string; name: string; style: string; default?: unknown }>;
-      probe?: Record<string, unknown>;
-    };
-    expect(sc.custom_pars).toEqual([
-      { page: "Custom", name: "Speed", style: "Float", default: 1.0 },
-      { page: "Custom", name: "Enabled", style: "Toggle", default: true },
-    ]);
-    expect(sc.probe?.custom_params_endpoint).toBe("ok");
+    expect(getCustomParams).not.toHaveBeenCalled();
+    const sc = result.structuredContent as { custom_pars?: unknown[] };
+    expect(sc.custom_pars).toBeUndefined();
   });
 
-  it("falls back to in-script custom_pars readout when the REST endpoint is absent (404)", async () => {
-    // The default fakeCtx already throws TdApiError 404 on getCustomParams.
-    const exec = okReport();
-    const result = await inspectComponentImpl(fakeCtx(exec), args());
-    expect(result.isError).toBeFalsy();
-    // First exec: skeleton (skip=true). Second exec: legacy readout (skip=false).
-    expect(exec).toHaveBeenCalledTimes(2);
-    const first = decodePayload(exec.mock.calls[0]?.[0] as string) as Payload & {
-      skip_custom_in_script?: boolean;
-    };
-    const second = decodePayload(exec.mock.calls[1]?.[0] as string) as Payload & {
-      skip_custom_in_script?: boolean;
-    };
-    expect(first.skip_custom_in_script).toBe(true);
-    expect(second.skip_custom_in_script).toBe(false);
-    // Output shape preserved — in-script readout is what the user sees.
-    const sc = result.structuredContent as {
-      custom_pars?: Array<{ page: string; name: string; style: string }>;
-    };
-    expect(sc.custom_pars).toEqual([
-      { page: "Custom", name: "Speed", style: "Float", default: 1.0 },
-      { page: "Custom", name: "Enabled", style: "Toggle", default: true },
-    ]);
+  it("reports a stale bridge when the custom_params endpoint is absent", async () => {
+    const inspect = okInspect();
+    const getCustomParams = vi.fn(async () => {
+      throw new TdApiError("Unsupported GET /api/nodes/project1/myComp/custom_params", {
+        status: 404,
+      });
+    });
+    const exec = vi.fn();
+    const result = await inspectComponentImpl(fakeCtx(inspect, getCustomParams, exec), args());
+
+    expect(result.isError).toBe(true);
+    expect(exec).not.toHaveBeenCalled();
+    const text = textOf(result);
+    expect(text).toContain("GET /api/nodes/{path}/custom_params");
+    expect(text).toContain("upgrade or reload");
   });
 });

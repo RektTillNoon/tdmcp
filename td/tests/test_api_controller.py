@@ -123,17 +123,29 @@ class RoutingTests(unittest.TestCase):
             "batch": ac.batch_service,
             "analysis": ac.analysis_service,
             "preview": ac.preview_service,
+            "serialize": ac.serialize_service,
+            "component_inspect": ac.component_inspect_service,
+            "storage": ac.storage_service,
+            "runtime": ac.runtime_service,
         }
         ac.api_service = mock.MagicMock(name="api_service")
         ac.batch_service = mock.MagicMock(name="batch_service")
         ac.analysis_service = mock.MagicMock(name="analysis_service")
         ac.preview_service = mock.MagicMock(name="preview_service")
+        ac.serialize_service = mock.MagicMock(name="serialize_service")
+        ac.component_inspect_service = mock.MagicMock(name="component_inspect_service")
+        ac.storage_service = mock.MagicMock(name="storage_service")
+        ac.runtime_service = mock.MagicMock(name="runtime_service")
 
     def tearDown(self):
         ac.api_service = self._saved["api"]
         ac.batch_service = self._saved["batch"]
         ac.analysis_service = self._saved["analysis"]
         ac.preview_service = self._saved["preview"]
+        ac.serialize_service = self._saved["serialize"]
+        ac.component_inspect_service = self._saved["component_inspect"]
+        ac.storage_service = self._saved["storage"]
+        ac.runtime_service = self._saved["runtime"]
         _clear_exec_env()
         _clear_token_env()
 
@@ -165,6 +177,48 @@ class RoutingTests(unittest.TestCase):
         ac._route("POST", "/api/batch", {}, {"operations": ops})
         ac.batch_service.run.assert_called_once_with(ops)
 
+    def test_serialize_dispatch(self):
+        ac._route("POST", "/api/serialize", {}, {"path": "/project1", "max_nodes": 20})
+        ac.serialize_service.serialize_network.assert_called_once_with("/project1", 20)
+
+    def test_component_inspect_dispatch(self):
+        ac._route(
+            "POST",
+            "/api/inspect_component",
+            {},
+            {"path": "/project1/comp", "include_storage": False, "include_extensions": True},
+        )
+        ac.component_inspect_service.inspect_component.assert_called_once_with(
+            "/project1/comp", include_storage=False, include_extensions=True
+        )
+
+    def test_storage_dispatch(self):
+        ac._route(
+            "POST",
+            "/api/storage",
+            {},
+            {"path": "/project1/comp", "action": "set", "key": "speed", "value": 1.5},
+        )
+        ac.storage_service.manage_storage.assert_called_once_with(
+            "/project1/comp", "set", key="speed", value=1.5
+        )
+
+    def test_layout_dispatch(self):
+        positions = {"/project1/noise1": [0, 0]}
+        ac._route("POST", "/api/layout", {}, {"positions": positions})
+        ac.api_service.set_node_positions.assert_called_once_with(positions)
+
+    def test_layout_grid_dispatch(self):
+        ac._route(
+            "POST",
+            "/api/layout/grid",
+            {},
+            {"parent_path": "/project1", "node_path": "/project1/noise1"},
+        )
+        ac.api_service.place_node_in_grid.assert_called_once_with(
+            "/project1", "/project1/noise1"
+        )
+
     def test_node_get_patch_delete(self):
         ac._route("GET", "/api/nodes/project1/noise1", {}, {})
         ac.api_service.get_node.assert_called_once_with("/project1/noise1")
@@ -187,6 +241,17 @@ class RoutingTests(unittest.TestCase):
     def test_node_errors_dispatch(self):
         ac._route("GET", "/api/nodes/project1/geo1/errors", {}, {})
         ac.api_service.get_node_errors.assert_called_once_with("/project1/geo1", recursive=False)
+
+    def test_node_runtime_dispatch(self):
+        ac._route(
+            "GET",
+            "/api/nodes/project1/noise1/runtime",
+            {"include_info_chop": ["true"]},
+            {},
+        )
+        ac.runtime_service.get_node_runtime.assert_called_once_with(
+            "/project1/noise1", include_info_chop=True
+        )
 
     def test_preview_dispatch_with_dimensions(self):
         ac._route("GET", "/api/preview/project1/out1", {"width": ["800"], "height": ["600"]}, {})
@@ -399,6 +464,8 @@ class StructuredEndpointTests(unittest.TestCase):
             "system": ac.system_service,
             "project_analysis": ac.project_analysis_service,
             "custom_params": ac.custom_params_service,
+            "storage": ac.storage_service,
+            "runtime": ac.runtime_service,
         }
         ac.connect_service = mock.MagicMock(name="connect_service")
         ac.log_service = mock.MagicMock(name="log_service")
@@ -407,6 +474,8 @@ class StructuredEndpointTests(unittest.TestCase):
         ac.transport_service = mock.MagicMock(name="transport_service")
         ac.system_service = mock.MagicMock(name="system_service")
         ac.custom_params_service = mock.MagicMock(name="custom_params_service")
+        ac.storage_service = mock.MagicMock(name="storage_service")
+        ac.runtime_service = mock.MagicMock(name="runtime_service")
 
     def tearDown(self):
         ac.connect_service = self._saved["connect"]
@@ -417,6 +486,8 @@ class StructuredEndpointTests(unittest.TestCase):
         ac.system_service = self._saved["system"]
         ac.project_analysis_service = self._saved["project_analysis"]
         ac.custom_params_service = self._saved["custom_params"]
+        ac.storage_service = self._saved["storage"]
+        ac.runtime_service = self._saved["runtime"]
         _clear_exec_env()
         _clear_token_env()
 
@@ -516,6 +587,33 @@ class StructuredEndpointTests(unittest.TestCase):
         ac.custom_params_service.get_custom_params.assert_called_once_with(
             "/project1/sub/deep/comp"
         )
+
+    def test_node_runtime_dispatches_with_exec_disabled(self):
+        ac._route(
+            "GET",
+            "/api/nodes/project1/noise1/runtime",
+            {"include_info_chop": ["true"]},
+            {},
+        )
+        ac.runtime_service.get_node_runtime.assert_called_once_with(
+            "/project1/noise1", include_info_chop=True
+        )
+
+    def test_storage_dispatches_with_exec_disabled(self):
+        ac._route(
+            "POST",
+            "/api/storage",
+            {},
+            {"path": "/project1/comp", "action": "delete", "key": "speed"},
+        )
+        ac.storage_service.manage_storage.assert_called_once_with(
+            "/project1/comp", "delete", key="speed", value=None
+        )
+
+    def test_storage_missing_action_raises_descriptive(self):
+        with self.assertRaises(ValueError) as cm:
+            ac._route("POST", "/api/storage", {}, {"path": "/project1/comp"})
+        self.assertIn("action", str(cm.exception))
 
     def test_logs_dispatches_with_exec_disabled(self):
         ac._route("GET", "/api/logs", {"severity": ["error"], "max_lines": ["50"]}, {})

@@ -70,6 +70,20 @@ class _TdPatch:
 
 
 class TransportTests(unittest.TestCase):
+    def test_status_returns_state_without_mutation(self):
+        with _TdPatch() as p:
+            p.project.play = True
+            p.project.rate = 1.25
+            p.me.time.frame = 321
+            state = ts.control("status")
+        self.assertTrue(p.project.play)
+        self.assertEqual(p.project.rate, 1.25)
+        self.assertEqual(p.me.time.frame, 321)
+        self.assertEqual(state["action"], "status")
+        self.assertTrue(state["play"])
+        self.assertEqual(state["frame"], 321)
+        self.assertEqual(state["rate"], 1.25)
+
     def test_play_sets_project_play_and_returns_state(self):
         with _TdPatch() as p:
             state = ts.control("play")

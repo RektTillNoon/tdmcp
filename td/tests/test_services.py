@@ -12,6 +12,7 @@ two silent-failure bugs:
 Stdlib only. Run: `python3 -m unittest discover -s td/tests` (or `npm run test:bridge`).
 """
 
+import math
 import os
 import sys
 import types
@@ -72,6 +73,10 @@ class FakeNode:
         self.inputConnectors = [FakeConnector() for _ in range(n_in)]
         self.outputConnectors = [FakeConnector() for _ in range(n_out)]
         self._parent_path = parent_path
+        self.nodeX = 0
+        self.nodeY = 0
+        self.nodeWidth = 0
+        self.nodeHeight = 0
 
     def pars(self):
         return [v for v in vars(self.par).values() if isinstance(v, FakePar)]
@@ -104,6 +109,61 @@ class UpdateParametersTests(unittest.TestCase):
         with mock.patch.object(api_service, "op", lambda p: None):
             with self.assertRaises(LookupError):
                 api_service.update_parameters("/nope", {"x": 1})
+
+
+class LayoutPositionTests(unittest.TestCase):
+    def test_sets_node_positions_and_reports_missing_nodes(self):
+        node = FakeNode("/project1/noise1")
+        with mock.patch.object(
+            api_service, "op", lambda p: node if p == "/project1/noise1" else None
+        ):
+            report = api_service.set_node_positions(
+                {"/project1/noise1": [200, -140], "/project1/missing": [0, 0]}
+            )
+
+        self.assertEqual(node.nodeX, 200)
+        self.assertEqual(node.nodeY, -140)
+        self.assertEqual(report["count"], 1)
+        self.assertEqual(report["updated"][0]["path"], "/project1/noise1")
+        self.assertEqual(report["missing"], ["/project1/missing"])
+        self.assertEqual(report["failed"], [])
+
+    def test_rejects_nonfinite_position_values(self):
+        with self.assertRaises(ValueError):
+            api_service.set_node_positions({"/project1/noise1": [math.nan, 0]})
+
+    def test_rejects_relative_position_paths(self):
+        with self.assertRaises(ValueError):
+            api_service.set_node_positions({"noise1": [0, 0]})
+
+    def test_places_node_in_first_free_grid_cell(self):
+        existing = FakeNode("/project1/existing")
+        new = FakeNode("/project1/new")
+        parent = types.SimpleNamespace(path="/project1", children=[existing, new])
+        with mock.patch.object(
+            api_service,
+            "op",
+            lambda p: {"/project1": parent, "/project1/new": new}.get(p),
+        ):
+            report = api_service.place_node_in_grid("/project1", "/project1/new")
+
+        self.assertEqual(new.nodeX, 0)
+        self.assertEqual(new.nodeY, -200)
+        self.assertEqual(report["path"], "/project1/new")
+        self.assertEqual(report["parent"], "/project1")
+        self.assertEqual(report["cell"], [0, 1])
+        self.assertEqual(report["occupied"], 1)
+
+    def test_rejects_grid_placement_outside_parent(self):
+        new = FakeNode("/project2/new")
+        parent = types.SimpleNamespace(path="/project1", children=[])
+        with mock.patch.object(
+            api_service,
+            "op",
+            lambda p: {"/project1": parent, "/project2/new": new}.get(p),
+        ):
+            with self.assertRaises(ValueError):
+                api_service.place_node_in_grid("/project1", "/project2/new")
 
 
 class CreateNodeWarningTests(unittest.TestCase):

@@ -51,6 +51,50 @@ describe("layer 2 tool handlers", () => {
     expect(text).toContain("/project1/null1");
   });
 
+  it("create_node_chain uses the layout endpoint for created nodes", async () => {
+    let layoutBody: unknown;
+    let execCalled = false;
+    server.use(
+      http.post(`${TD_BASE}/api/layout`, async ({ request }) => {
+        layoutBody = await request.json();
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            count: 2,
+            updated: [
+              { path: "/project1/a", nodeX: 0, nodeY: 70 },
+              { path: "/project1/b", nodeX: 0, nodeY: -70 },
+            ],
+            missing: [],
+            failed: [],
+          },
+        });
+      }),
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execCalled = true;
+        return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
+      }),
+    );
+
+    const result = await createNodeChainImpl(makeCtx(), {
+      parent_path: "/project1",
+      nodes: [
+        { type: "noiseTOP", name: "a" },
+        { type: "levelTOP", name: "b" },
+      ],
+      connect_sequentially: false,
+    });
+
+    expect(textOf(result)).toContain("Created 2 node(s)");
+    expect(layoutBody).toEqual({
+      positions: {
+        "/project1/a": [0, 70],
+        "/project1/b": [0, -70],
+      },
+    });
+    expect(execCalled).toBe(false);
+  });
+
   it("create_node_chain reports partial progress on failure without deleting", async () => {
     let calls = 0;
     server.use(
@@ -77,24 +121,29 @@ describe("layer 2 tool handlers", () => {
     expect(textOf(result)).toContain("No nodes were deleted");
   });
 
-  it("connect_nodes uses the batch endpoint", async () => {
+  it("connect_nodes uses the /api/connect endpoint", async () => {
     const result = await connectNodesImpl(makeCtx(), {
       source_path: "/project1/noise1",
       target_path: "/project1/null1",
       source_output: 0,
       target_input: 0,
     });
-    expect(textOf(result)).toContain("via batch");
+    expect(textOf(result)).toContain("via endpoint");
   });
 
-  it("connect_nodes falls back to Python when batch reports failure", async () => {
+  it("connect_nodes treats a missing /api/connect route as an old-bridge error", async () => {
+    let execCalled = false;
     server.use(
-      http.post(`${TD_BASE}/api/batch`, () =>
-        HttpResponse.json({
-          ok: true,
-          data: { results: [{ action: "connect", ok: false, error: "no batch" }] },
-        }),
+      http.post(`${TD_BASE}/api/connect`, () =>
+        HttpResponse.json(
+          { ok: false, error: { message: "endpoint not supported (older bridge)" } },
+          { status: 404 },
+        ),
       ),
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execCalled = true;
+        return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
+      }),
     );
     const result = await connectNodesImpl(makeCtx(), {
       source_path: "/project1/a",
@@ -102,7 +151,9 @@ describe("layer 2 tool handlers", () => {
       source_output: 0,
       target_input: 0,
     });
-    expect(textOf(result)).toContain("via python");
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("endpoint not supported");
+    expect(execCalled).toBe(false);
   });
 
   it("create_glsl_shader creates a GLSL TOP and its fragment DAT", async () => {
@@ -161,8 +212,41 @@ describe("layer 2 tool handlers", () => {
     expect(textOf(result)).toContain("/project1/viz");
   });
 
-  it("arrange_network positions a network's nodes via exec", async () => {
-    let execScript = "";
+  it("create_container places the new COMP through the grid endpoint", async () => {
+    let gridBody: unknown;
+    let execCalled = false;
+    server.use(
+      http.post(`${TD_BASE}/api/layout/grid`, async ({ request }) => {
+        gridBody = await request.json();
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            path: "/project1/viz",
+            parent: "/project1",
+            nodeX: 0,
+            nodeY: -200,
+            cell: [0, 1],
+            occupied: 1,
+          },
+        });
+      }),
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execCalled = true;
+        return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
+      }),
+    );
+    const result = await createContainerImpl(makeCtx(), {
+      parent_path: "/project1",
+      name: "viz",
+      comp_type: "container",
+    });
+    expect(textOf(result)).toContain("/project1/viz");
+    expect(gridBody).toEqual({ parent_path: "/project1", node_path: "/project1/viz" });
+    expect(execCalled).toBe(false);
+  });
+
+  it("arrange_network positions a network's nodes via the layout endpoint", async () => {
+    let layoutBody: unknown;
     server.use(
       http.get(`${TD_BASE}/api/network/:seg/topology`, () =>
         HttpResponse.json({
@@ -183,17 +267,64 @@ describe("layer 2 tool handlers", () => {
           },
         }),
       ),
-      http.post(`${TD_BASE}/api/exec`, async ({ request }) => {
-        execScript = ((await request.json()) as { script: string }).script;
+      http.post(`${TD_BASE}/api/layout`, async ({ request }) => {
+        layoutBody = await request.json();
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            count: 2,
+            updated: [
+              { path: "/project1/a", nodeX: 0, nodeY: 0 },
+              { path: "/project1/b", nodeX: 200, nodeY: 0 },
+            ],
+            missing: [],
+            failed: [],
+          },
+        });
+      }),
+    );
+    const result = await arrangeNetworkImpl(makeCtx(), { path: "/project1", recursive: false });
+    expect(textOf(result)).toContain("Arranged 2/2 node(s)");
+    // Downstream node "b" is pushed right of source "a".
+    expect(layoutBody).toEqual({
+      positions: {
+        "/project1/a": [0, 0],
+        "/project1/b": [200, 0],
+      },
+    });
+  });
+
+  it("arrange_network reports missing layout endpoints instead of falling back to exec", async () => {
+    let execCalled = false;
+    server.use(
+      http.get(`${TD_BASE}/api/network/:seg/topology`, () =>
+        HttpResponse.json({
+          ok: true,
+          data: {
+            nodes: [
+              { path: "/project1/a", type: "noiseTOP", name: "a" },
+              { path: "/project1/b", type: "levelTOP", name: "b" },
+            ],
+            connections: [
+              {
+                source_path: "/project1/a",
+                source_output: 0,
+                target_path: "/project1/b",
+                target_input: 0,
+              },
+            ],
+          },
+        }),
+      ),
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execCalled = true;
         return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
       }),
     );
     const result = await arrangeNetworkImpl(makeCtx(), { path: "/project1", recursive: false });
-    expect(textOf(result)).toContain("Arranged 2 node(s)");
-    // Downstream node "b" is pushed right of source "a".
-    expect(execScript).toContain("_n.nodeX = _xy[0]");
-    expect(execScript).toContain('"/project1/a":[0,0]');
-    expect(execScript).toContain('"/project1/b":[200,0]');
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("endpoint not supported");
+    expect(execCalled).toBe(false);
   });
 
   it("create_python_script writes a text DAT's code to its own .text", async () => {

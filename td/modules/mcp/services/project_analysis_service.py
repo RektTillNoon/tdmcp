@@ -8,9 +8,8 @@ a who-references-whom dependency map.
 
 Read-only. Best-effort by field: every per-parameter / per-node probe is wrapped
 in try/except so a single quirky attribute degrades into a warning instead of
-killing the whole scan. Output shape is the SAME dict the legacy
-``/api/exec`` script printed, so the rewired Node tool collapses both branches
-through ``parsePythonReport`` into one result handler.
+killing the whole scan. Output shape is stable and JSON-only so the Node tool
+can expose it directly as structured MCP content.
 
 NOT gated by ``TDMCP_BRIDGE_ALLOW_EXEC`` — diagnostic inspection must survive
 the hardened config the same way ``transport_service`` does.

@@ -159,6 +159,21 @@ Then run the live smoke test from the repo root:
 npm run smoke:live
 ```
 
+The default smoke is state-preserving: it verifies `/api/perform` by writing the
+current advisory perform-mode value back through the bridge, then confirms that
+`/api/system` reports the same value. If native TouchDesigner Perform Mode and
+the tdmcp advisory flag already differ, the smoke skips that write rather than
+changing show state. To briefly exercise preview suppression before a show
+rehearsal, run:
+
+```bash
+TDMCP_SMOKE_EXERCISE_PERFORM_GUARD=1 npm run smoke:live
+```
+
+That opt-in path enables the advisory perform flag, verifies preview capture is
+skipped through the typed `/api/system` guard, then restores the previous
+advisory state.
+
 ## Global auto-install (recommended)
 
 Instead of wiring a Web Server DAT per project, use the self-installing
@@ -189,11 +204,15 @@ it is safe to leave the Execute DAT in place permanently.
 | POST | `/api/exec` | run Python `{script,return_output?}` |
 | POST | `/api/nodes/{path}/method` | call `{method,args?,kwargs?}` |
 | GET | `/api/nodes/{path}/errors` | node errors |
+| GET | `/api/nodes/{path}/runtime` | per-operator runtime telemetry (`include_info_chop?=true`) |
 | GET | `/api/preview/{path}` | TOP as base64 PNG |
 | POST | `/api/batch` | `{operations:[…]}` (create/update/delete/connect) |
 | GET | `/api/network/{path}/errors` | recursive errors |
 | GET | `/api/network/{path}/topology` | nodes + connections |
 | GET | `/api/network/{path}/performance` | cook times |
+| POST | `/api/inspect_component` | inspect COMP storage/extensions `{path,include_storage?,include_extensions?}` |
+| POST | `/api/storage` | list/get/set/delete COMP storage `{path,action,key?,value?}` |
+| POST | `/api/serialize` | serialize a COMP's immediate children `{path,max_nodes?}` |
 
 All responses use the envelope `{ "ok": true, "data": … }` or
 `{ "ok": false, "error": { "message": … } }`.

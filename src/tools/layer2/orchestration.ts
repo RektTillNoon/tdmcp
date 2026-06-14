@@ -4,10 +4,10 @@ import { capturePreview } from "../../feedback/previewCapture.js";
 import type { Recipe, RecipeGlslUniform } from "../../recipes/schema.js";
 import { friendlyTdError } from "../../td-client/types.js";
 import {
+  applyNodePositions,
   computeLayoutByParent,
   type LayoutEdge,
-  layoutScript,
-  placeInGridScript,
+  placeNodeInGrid,
 } from "../layout.js";
 import { parsePythonReport } from "../pythonReport.js";
 import { errorResult } from "../result.js";
@@ -172,7 +172,12 @@ export class NetworkBuilder {
     );
     if (Object.keys(positions).length === 0) return;
     try {
-      await this.ctx.client.executePythonScript(layoutScript(positions), false);
+      const layout = await applyNodePositions(this.ctx.client, positions);
+      for (const path of layout.missing)
+        this.warnings.push(`Auto-layout skipped missing node: ${path}`);
+      for (const item of layout.failed) {
+        this.warnings.push(`Auto-layout failed for ${item.path}: ${item.error}`);
+      }
     } catch (err) {
       this.warnings.push(`Auto-layout skipped: ${friendlyTdError(err)}`);
     }
@@ -194,7 +199,7 @@ export async function createSystemContainer(
   // generations read as a grid instead of overlapping at the origin. Cosmetic only —
   // a failure here must never abort the build.
   try {
-    await ctx.client.executePythonScript(placeInGridScript(parentPath, container.path), false);
+    await placeNodeInGrid(ctx.client, parentPath, container.path);
   } catch (err) {
     ctx.logger.debug("container placement skipped", { err: String(err) });
   }

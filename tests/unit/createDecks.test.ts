@@ -56,18 +56,23 @@ function captureCreates(): Array<{
   return created;
 }
 
-/** Records the connect operations sent to the batch endpoint. */
+/** Records the connect operations sent to the first-class wiring endpoint. */
 function captureConnections(): Array<Record<string, unknown>> {
   const connects: Array<Record<string, unknown>> = [];
   server.use(
-    http.post(`${TD_BASE}/api/batch`, async ({ request }) => {
-      const body = (await request.json()) as { operations: Array<Record<string, unknown>> };
-      for (const op of body.operations) {
-        if (op.action === "connect") connects.push(op);
-      }
+    http.post(`${TD_BASE}/api/connect`, async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      connects.push(body);
       return HttpResponse.json({
         ok: true,
-        data: { results: body.operations.map((op) => ({ action: op.action, ok: true })) },
+        data: {
+          source_path: body.source_path,
+          target_path: body.target_path,
+          requested_input: body.target_input ?? 0,
+          actual_input: body.target_input ?? 0,
+          source_output: body.source_output ?? 0,
+          connected: true,
+        },
       });
     }),
   );

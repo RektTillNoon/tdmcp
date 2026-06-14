@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installClientSnippet, runInstallClient } from "../../src/cli/installClient.js";
 
@@ -48,17 +49,27 @@ describe("install-client CLI", () => {
     expect(installClientSnippet("codex")).toContain("[mcp_servers.tdmcp]");
   });
 
-  it("redacts tokens from printed snippets", async () => {
+  it("rejects token values passed through argv", async () => {
     const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 
     await runInstallClient(["claude", "--token", "secret-token"]);
 
-    expect(stderr).not.toHaveBeenCalled();
-    expect(stdout).toHaveBeenCalledOnce();
-    const printed = String(stdout.mock.calls[0]?.[0]);
-    expect(printed).not.toContain("secret-token");
-    expect(printed).toContain("<set TDMCP_BRIDGE_TOKEN securely>");
+    expect(stdout).not.toHaveBeenCalled();
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining("--token is not supported"));
+    expect(stderr).toHaveBeenCalledWith(expect.not.stringContaining("secret-token"));
+    expect(process.exitCode).toBe(2);
+  });
+
+  it("rejects token stdin for printed snippets", async () => {
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+    await runInstallClient(["claude", "--token-stdin"]);
+
+    expect(stdout).not.toHaveBeenCalled();
+    expect(stderr).toHaveBeenCalledWith("--token-stdin requires --write.\n");
+    expect(process.exitCode).toBe(2);
   });
 
   it("deep-merges the selected client config without removing existing keys", async () => {
@@ -135,12 +146,14 @@ describe("install-client CLI", () => {
     });
   });
 
-  it("writes the actual token only when --write is explicit", async () => {
+  it("writes a token only when it is piped through --token-stdin with --write", async () => {
     const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     const configPath = await tempConfigPath(join("nested", "claude-token.json"));
 
-    await runInstallClient(["claude", "--write", "--path", configPath, "--token", "secret-token"]);
+    await runInstallClient(["claude", "--write", "--path", configPath, "--token-stdin"], {
+      stdin: Readable.from(["secret-token\n"]),
+    });
 
     expect(stderr).not.toHaveBeenCalled();
     expect(stdout).toHaveBeenCalledWith(`Wrote ${configPath}\n`);

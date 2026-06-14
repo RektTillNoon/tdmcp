@@ -19,11 +19,9 @@ import { makeTdServer, TD_BASE } from "../helpers/tdMock.js";
 // TDMCP_BRIDGE_ALLOW_EXEC=0. This file pins down three layers:
 //   1. the response SHAPES (ConnectResultSchema / DisconnectResultSchema, design
 //      §3.6) and the request-body SHAPES the client methods send (design §3.2);
-//   2. the connectNodesViaBridge fallback chain (endpoint → batch → python) via
-//      direct client mocks — endpoint-success + connection-error propagation;
-//   3. the integrated batch-error surfacing through the real client + msw mock
-//      (the merged tdMock 404s /api/connect, so the endpoint cleanly falls
-//      through to the batch path these tests exercise).
+//   2. the connectNodesViaBridge endpoint-only path via direct client mocks;
+//   3. the integrated real-client behavior when the endpoint succeeds or is
+//      missing on an old bridge.
 // ---------------------------------------------------------------------------
 
 const server = makeTdServer();
@@ -49,19 +47,6 @@ function textOf(result: CallToolResult): string {
     .filter((c): c is { type: "text"; text: string } => c.type === "text")
     .map((c) => c.text)
     .join("\n");
-}
-
-/**
- * `/api/batch` resolves (HTTP 200) but reports the connect op failed inside the
- * batch — the case the helper used to swallow before falling through to Python.
- */
-function batchReportsConnectFailure(error?: string) {
-  return http.post(`${TD_BASE}/api/batch`, () =>
-    HttpResponse.json({
-      ok: true,
-      data: { results: [{ action: "connect", ok: false, ...(error ? { error } : {}) }] },
-    }),
-  );
 }
 
 // --- Response schemas (verbatim from design §3.6) --------------------------
@@ -297,10 +282,10 @@ describe("disconnectBody", () => {
 });
 
 // ---------------------------------------------------------------------------
-// connectNodesViaBridge — direct-mock fallback chain (endpoint → batch → python)
+// connectNodesViaBridge — direct-mock endpoint-only path
 // ---------------------------------------------------------------------------
-describe("connectNodesViaBridge — fallback chain", () => {
-  it("uses the /api/connect endpoint first and reports method 'endpoint'", async () => {
+describe("connectNodesViaBridge — endpoint-only", () => {
+  it("uses the /api/connect endpoint and reports method 'endpoint'", async () => {
     const connectNodes = vi.fn(async () => ({
       source_path: "/p/a",
       target_path: "/p/b",
@@ -319,22 +304,20 @@ describe("connectNodesViaBridge — fallback chain", () => {
     expect(executePythonScript).not.toHaveBeenCalled();
   });
 
-  it("falls back to batch on a 404 (missing route), then python when batch reports not-ok", async () => {
+  it("surfaces a missing endpoint instead of falling back to batch or Python", async () => {
     const connectNodes = vi.fn(async () => {
       throw new TdApiError("no endpoint", { status: 404 });
     });
-    // batch resolves but the op did not succeed -> python fallback fires.
-    const batch = vi.fn(async () => ({ results: [{ action: "connect", ok: false }] }));
-    const executePythonScript = vi.fn(async () => ({ stdout: "" }));
+    const batch = vi.fn();
+    const executePythonScript = vi.fn();
     const client = { connectNodes, batch, executePythonScript } as never;
 
-    const result = await connectNodesViaBridge(client, "/p/a", "/p/b");
-    expect(result.method).toBe("python");
-    expect(batch).toHaveBeenCalledOnce();
-    expect(executePythonScript).toHaveBeenCalledOnce();
+    await expect(connectNodesViaBridge(client, "/p/a", "/p/b")).rejects.toThrow(/no endpoint/);
+    expect(batch).not.toHaveBeenCalled();
+    expect(executePythonScript).not.toHaveBeenCalled();
   });
 
-  it("propagates a TdConnectionError from the endpoint (does not fall back)", async () => {
+  it("propagates a TdConnectionError from the endpoint", async () => {
     const connectNodes = vi.fn(async () => {
       throw new TdConnectionError("offline");
     });
@@ -347,10 +330,7 @@ describe("connectNodesViaBridge — fallback chain", () => {
     expect(batch).not.toHaveBeenCalled();
   });
 
-  it("propagates a validation TdApiError (400) instead of falling back", async () => {
-    // A current bridge rejecting the wire (e.g. cross-container) returns 400 with
-    // a specific message — NOT a missing route — so it must surface, not silently
-    // retry via batch/python (which would reintroduce the old no-op behavior).
+  it("propagates a validation TdApiError (400)", async () => {
     const connectNodes = vi.fn(async () => {
       throw new TdApiError("connect: cannot wire across containers", { status: 400 });
     });
@@ -365,43 +345,62 @@ describe("connectNodesViaBridge — fallback chain", () => {
 });
 
 // ---------------------------------------------------------------------------
-// connect endpoint fallback chain — integrated (real client + msw, /api/connect
-// 404s so the batch path runs) — proves the batch error is surfaced, not dropped
+// connect endpoint — integrated real client + msw
 // ---------------------------------------------------------------------------
-describe("connect endpoint fallback chain", () => {
-  it("happy path: a clean batch connect reports method 'batch' and no batchError", async () => {
+describe("connect endpoint", () => {
+  it("happy path: /api/connect reports method 'endpoint' and actual_input", async () => {
     const result = await connectNodesViaBridge(makeClient(), "/project1/a", "/project1/b");
-    expect(result.method).toBe("batch");
-    expect(result.batchError).toBeUndefined();
+    expect(result.method).toBe("endpoint");
+    expect(result.actualInput).toBe(0);
   });
 
-  it("captures the batch op error on the recovered ConnectResult", async () => {
-    server.use(batchReportsConnectFailure("connect op not supported by batch"));
-    const result = await connectNodesViaBridge(makeClient(), "/project1/a", "/project1/b");
-    expect(result.method).toBe("python");
-    expect(result.batchError).toBe("connect op not supported by batch");
-  });
-
-  it("connect_nodes mentions the batch error in its output when Python recovers", async () => {
-    server.use(batchReportsConnectFailure("cannot wire across containers"));
+  it("connect_nodes reports slot packing from the endpoint", async () => {
+    server.use(
+      http.post(`${TD_BASE}/api/connect`, async ({ request }) => {
+        const body = (await request.json()) as ConnectBody;
+        return HttpResponse.json({
+          ok: true,
+          data: {
+            source_path: body.source_path,
+            target_path: body.target_path,
+            requested_input: body.target_input,
+            actual_input: 1,
+            source_output: body.source_output,
+            connected: true,
+          },
+        });
+      }),
+    );
     const result = await connectNodesImpl(makeCtx(), {
       source_path: "/project1/a",
       target_path: "/project1/b",
       source_output: 0,
-      target_input: 0,
+      target_input: 2,
     });
     expect(result.isError).toBeFalsy();
     const text = textOf(result);
-    expect(text).toContain("via python");
-    expect(text).toContain("cannot wire across containers");
+    expect(text).toContain("via endpoint");
+    expect(text).toContain("packed to live slot 1");
   });
 
-  it("folds the batch error into the thrown message when the Python fallback also fails", async () => {
+  it("missing /api/connect returns isError and does not call batch or exec", async () => {
+    let batchCalled = false;
+    let execCalled = false;
     server.use(
-      batchReportsConnectFailure("batch connect rejected"),
-      http.post(`${TD_BASE}/api/exec`, () =>
-        HttpResponse.json({ ok: false, error: { message: "python connect raised" } }),
+      http.post(`${TD_BASE}/api/connect`, () =>
+        HttpResponse.json(
+          { ok: false, error: { message: "endpoint not supported (older bridge)" } },
+          { status: 404 },
+        ),
       ),
+      http.post(`${TD_BASE}/api/batch`, () => {
+        batchCalled = true;
+        return HttpResponse.json({ ok: true, data: { results: [] } });
+      }),
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execCalled = true;
+        return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
+      }),
     );
     const result = await connectNodesImpl(makeCtx(), {
       source_path: "/project1/a",
@@ -411,21 +410,14 @@ describe("connect endpoint fallback chain", () => {
     });
     expect(result.isError).toBe(true);
     const text = textOf(result);
-    // Both the Python error and the discarded batch reason are surfaced.
-    expect(text).toContain("python connect raised");
-    expect(text).toContain("batch connect rejected");
-  });
-
-  it("does not invent a batchError when the batch op fails without an error string", async () => {
-    server.use(batchReportsConnectFailure(undefined));
-    const result = await connectNodesViaBridge(makeClient(), "/project1/a", "/project1/b");
-    expect(result.method).toBe("python");
-    expect(result.batchError).toBeUndefined();
+    expect(text).toContain("endpoint not supported");
+    expect(batchCalled).toBe(false);
+    expect(execCalled).toBe(false);
   });
 });
 
 // ---------------------------------------------------------------------------
-// isMissingEndpoint — the shared signal that gates every endpoint→exec fallback
+// isMissingEndpoint — shared signal for absent optional bridge routes
 // ---------------------------------------------------------------------------
 describe("isMissingEndpoint", () => {
   it("treats HTTP 404 as a missing endpoint (older bridge / proxy)", () => {

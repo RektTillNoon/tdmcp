@@ -7,6 +7,7 @@ import { runConfigInit } from "./configInit.js";
 import { runDoctor } from "./doctor.js";
 import { type InstallBridgeResult, runInstallBridge } from "./installBridge.js";
 import { writeInstallClientConfig } from "./installClient.js";
+import { readTrimmedSecretFromStdin } from "./secretInput.js";
 
 const SUPPORTED_CLIENTS = ["claude", "cursor", "codex"] as const;
 export type InitClient = (typeof SUPPORTED_CLIENTS)[number];
@@ -21,11 +22,11 @@ export interface InitFlags {
   dryRun: boolean;
   json: boolean;
   noToken: boolean;
+  tokenStdin: boolean;
   openTd: boolean | "prompt";
   showToken: boolean;
   bridgeDir: string;
   bridgePort: number;
-  token?: string;
   profile: string;
   clients: "auto" | "none" | InitClient[];
   tdPath?: string;
@@ -81,6 +82,7 @@ export interface RunInitDeps {
   writeInstallClientConfig?: typeof writeInstallClientConfig;
   runConfigInit?: typeof runConfigInit;
   runDoctor?: typeof runDoctor;
+  stdin?: NodeJS.ReadableStream;
   stdout?: (s: string) => void;
   stderr?: (s: string) => void;
 }
@@ -109,6 +111,7 @@ export function parseInitArgs(argv: string[]): InitFlags | { error: string; code
     dryRun: false,
     json: false,
     noToken: false,
+    tokenStdin: false,
     openTd: "prompt",
     showToken: false,
     bridgeDir: join(homedir(), "tdmcp-bridge"),
@@ -140,6 +143,9 @@ export function parseInitArgs(argv: string[]): InitFlags | { error: string; code
       case "--no-token":
         flags.noToken = true;
         break;
+      case "--token-stdin":
+        flags.tokenStdin = true;
+        break;
       case "--open-td":
         flags.openTd = true;
         break;
@@ -168,10 +174,11 @@ export function parseInitArgs(argv: string[]): InitFlags | { error: string; code
         break;
       }
       case "--token": {
-        const v = argv[++i];
-        if (!v) return { error: "--token requires a value", code: ERR_UNKNOWN_FLAG };
-        flags.token = v;
-        break;
+        return {
+          error:
+            "--token is not supported because it exposes secrets in argv. Pipe it with --token-stdin.",
+          code: ERR_UNKNOWN_FLAG,
+        };
       }
       case "--profile": {
         const v = argv[++i];
@@ -223,8 +230,11 @@ export function parseInitArgs(argv: string[]): InitFlags | { error: string; code
     }
   }
 
-  if (flags.noToken && flags.token !== undefined) {
-    return { error: "--no-token cannot be combined with --token", code: ERR_UNKNOWN_FLAG };
+  if (flags.noToken && flags.tokenStdin) {
+    return { error: "--no-token cannot be combined with --token-stdin", code: ERR_UNKNOWN_FLAG };
+  }
+  if (flags.dryRun && flags.tokenStdin) {
+    return { error: "--token-stdin cannot be combined with --dry-run", code: ERR_UNKNOWN_FLAG };
   }
   return flags;
 }
@@ -340,7 +350,7 @@ function help(): string {
     "      --skip <steps>    csv of bridge,clients,config,token,open,doctor",
     "      --bridge-dir <p>  Bridge install dir (default: ~/tdmcp-bridge)",
     "      --bridge-port <n> Bridge port (default: 9980)",
-    "      --token <v>       Use this TDMCP_BRIDGE_TOKEN",
+    "      --token-stdin     Read TDMCP_BRIDGE_TOKEN from stdin",
     "      --no-token        Skip token generation",
     "      --profile <name>  Profile name in tdmcp.json (default: local)",
     "      --open-td         Launch TouchDesigner after install",
@@ -406,6 +416,7 @@ export async function runInit(argv: string[], depsIn: RunInitDeps = {}): Promise
     writeInstallClientConfig: depsIn.writeInstallClientConfig ?? writeInstallClientConfig,
     runConfigInit: depsIn.runConfigInit ?? runConfigInit,
     runDoctor: depsIn.runDoctor ?? runDoctor,
+    stdin: depsIn.stdin ?? process.stdin,
   };
 
   const detection = await detectEnvironment(flags, deps);
@@ -421,15 +432,37 @@ export async function runInit(argv: string[], depsIn: RunInitDeps = {}): Promise
   if (flags.skip.has("token") || flags.noToken) {
     steps.push({ id: "token", status: "skipped", detail: flags.noToken ? "no-token" : "skip" });
   } else if (flags.dryRun) {
-    token = flags.token ?? detection.existingConfig.token ?? "<would-generate>";
+    token = detection.existingConfig.token ?? "<would-generate>";
     steps.push({
       id: "token",
       status: "would",
       detail: "would generate or reuse TDMCP_BRIDGE_TOKEN",
     });
-  } else if (flags.token) {
-    token = flags.token;
-    steps.push({ id: "token", status: "ok", detail: "using --token" });
+  } else if (flags.tokenStdin) {
+    try {
+      token = await readTrimmedSecretFromStdin(deps.stdin, "--token-stdin");
+      steps.push({ id: "token", status: "ok", detail: "using token from stdin" });
+    } catch (err) {
+      steps.push({
+        id: "token",
+        status: "failed",
+        detail: err instanceof Error ? err.message : String(err),
+      });
+      const result: InitResult = {
+        ok: false,
+        flags: { ...flags, token: undefined, tokenSet: false },
+        detection,
+        steps,
+      };
+      if (flags.json) {
+        stdout(`${JSON.stringify(result, replacerForSet, 2)}\n`);
+      } else {
+        stdout(`${renderSummary(result)}\n`);
+      }
+      process.exitCode = 1;
+      stderr("Some steps failed. Re-run with --json for details.\n");
+      return result;
+    }
   } else if (detection.existingConfig.token) {
     token = detection.existingConfig.token;
     steps.push({ id: "token", status: "skipped", detail: "reusing existing token" });
@@ -451,12 +484,14 @@ export async function runInit(argv: string[], depsIn: RunInitDeps = {}): Promise
   } else {
     try {
       const bridgeArgs = ["--dir", flags.bridgeDir, "--port", String(flags.bridgePort)];
-      if (token) bridgeArgs.push("--token", token);
       // Only ask install-bridge to verify when the bridge is already reachable.
       // On a fresh install the user has not yet pasted the Textport one-liner, so
       // /api/info is unreachable and --verify would always fail spuriously.
       if (detection.bridge.running) bridgeArgs.push("--verify");
-      const result: InstallBridgeResult = await Promise.resolve(deps.runInstallBridge(bridgeArgs));
+      const result: InstallBridgeResult = await deps.runInstallBridge(
+        bridgeArgs,
+        token ? { token } : undefined,
+      );
       textportCommand = result.textportCommand ?? result.noPrefsTextportCommand;
       if (result.ok) {
         steps.push({
@@ -622,6 +657,7 @@ function defaultFlags(): InitFlags {
     dryRun: false,
     json: false,
     noToken: false,
+    tokenStdin: false,
     openTd: "prompt",
     showToken: false,
     bridgeDir: join(homedir(), "tdmcp-bridge"),

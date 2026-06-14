@@ -57,12 +57,22 @@ function captureCreateBodies(): CreatedNodeBody[] {
 function captureBatchOps(): ConnectOperation[] {
   const ops: ConnectOperation[] = [];
   server.use(
-    http.post(`${TD_BASE}/api/batch`, async ({ request }) => {
-      const body = (await request.json()) as { operations: ConnectOperation[] };
-      ops.push(...body.operations);
+    http.post(`${TD_BASE}/api/connect`, async ({ request }) => {
+      const body = (await request.json()) as ConnectOperation & {
+        source_output?: number;
+        target_input?: number;
+      };
+      ops.push({ ...body, action: "connect" });
       return HttpResponse.json({
         ok: true,
-        data: { results: body.operations.map((o) => ({ action: o.action, ok: true })) },
+        data: {
+          source_path: body.source_path,
+          target_path: body.target_path,
+          requested_input: body.target_input ?? 0,
+          actual_input: body.target_input ?? 0,
+          source_output: body.source_output ?? 0,
+          connected: true,
+        },
       });
     }),
   );

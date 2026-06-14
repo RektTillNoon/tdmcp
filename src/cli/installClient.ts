@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { getVersion } from "../utils/version.js";
+import { readTrimmedSecretFromStdin } from "./secretInput.js";
 
 const SUPPORTED_CLIENTS = ["claude", "codex", "cursor"] as const;
 const CLIENTS = new Set<string>(SUPPORTED_CLIENTS);
@@ -169,12 +170,23 @@ const HELP = `tdmcp install-client <claude|codex|cursor> [--write --path <file>]
 
 Print a ready-to-paste MCP client configuration snippet for tdmcp ${getVersion()}.
 Without --write, this command only prints a snippet and does not modify files.
-With --write, it deep-merges Claude/Cursor JSON or Codex TOML into the explicit config file.`;
+With --write, it deep-merges Claude/Cursor JSON or Codex TOML into the explicit config file.
+Use --token-stdin with --write to read TDMCP_BRIDGE_TOKEN from stdin without exposing it in argv.`;
 
 type ParsedArgs =
   | { kind: "help" }
-  | { kind: "run"; client: string; write: boolean; configPath?: string; token?: string }
+  | {
+      kind: "run";
+      client: string;
+      write: boolean;
+      configPath?: string;
+      tokenStdin: boolean;
+    }
   | { kind: "error"; message: string; exitCode: number };
+
+export interface RunInstallClientOptions {
+  stdin?: NodeJS.ReadableStream;
+}
 
 function parseArgs(argv: string[]): ParsedArgs {
   if (argv.includes("--help") || argv.includes("-h") || argv.length === 0) {
@@ -184,7 +196,7 @@ function parseArgs(argv: string[]): ParsedArgs {
   let client = "";
   let write = false;
   let configPath: string | undefined;
-  let token: string | undefined;
+  let tokenStdin = false;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--write") {
@@ -201,12 +213,15 @@ function parseArgs(argv: string[]): ParsedArgs {
       continue;
     }
     if (arg === "--token") {
-      const value = argv[index + 1];
-      if (!value) {
-        return { kind: "error", message: "--token requires a value.\n", exitCode: 2 };
-      }
-      token = value;
-      index += 1;
+      return {
+        kind: "error",
+        message:
+          "--token is not supported because it exposes secrets in argv. Pipe it with --token-stdin.\n",
+        exitCode: 2,
+      };
+    }
+    if (arg === "--token-stdin") {
+      tokenStdin = true;
       continue;
     }
     if (arg?.startsWith("-")) {
@@ -223,10 +238,17 @@ function parseArgs(argv: string[]): ParsedArgs {
     return { kind: "error", message: `Unexpected argument "${arg}".\n`, exitCode: 2 };
   }
 
-  return { kind: "run", client, write, configPath, token };
+  if (tokenStdin && !write) {
+    return { kind: "error", message: "--token-stdin requires --write.\n", exitCode: 2 };
+  }
+
+  return { kind: "run", client, write, configPath, tokenStdin };
 }
 
-export async function runInstallClient(argv: string[] = []): Promise<void> {
+export async function runInstallClient(
+  argv: string[] = [],
+  options: RunInstallClientOptions = {},
+): Promise<void> {
   const parsed = parseArgs(argv);
   if (parsed.kind === "help") {
     process.stdout.write(`${HELP}\n`);
@@ -248,7 +270,7 @@ export async function runInstallClient(argv: string[] = []): Promise<void> {
   }
 
   if (!parsed.write) {
-    const snippet = installClientSnippet(client, parsed.token);
+    const snippet = installClientSnippet(client);
     process.stdout.write(
       typeof snippet === "string" ? `${snippet}\n` : `${JSON.stringify(snippet, null, 2)}\n`,
     );
@@ -264,7 +286,10 @@ export async function runInstallClient(argv: string[] = []): Promise<void> {
   }
 
   try {
-    await writeInstallClientConfig(client as Client, parsed.configPath, parsed.token);
+    const token = parsed.tokenStdin
+      ? await readTrimmedSecretFromStdin(options.stdin ?? process.stdin, "--token-stdin")
+      : undefined;
+    await writeInstallClientConfig(client as Client, parsed.configPath, token);
   } catch (error) {
     process.stderr.write(`${errorMessage(error)}\n`);
     process.exitCode = 1;

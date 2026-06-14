@@ -1,28 +1,30 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { TouchDesignerClient } from "../../src/td-client/touchDesignerClient.js";
 import {
-  buildManageComponentStorageScript,
   manageComponentStorageImpl,
   manageComponentStorageSchema,
 } from "../../src/tools/layer3/manageComponentStorage.js";
 import type { ToolContext } from "../../src/tools/types.js";
 import { silentLogger } from "../../src/utils/logger.js";
-import { makeTdServer } from "../helpers/tdMock.js";
+import { makeTdServer, TD_BASE } from "../helpers/tdMock.js";
 
-// ---------------------------------------------------------------------------
-// MSW server (kept for any future HTTP-based integration tests)
-// ---------------------------------------------------------------------------
 const server = makeTdServer();
-beforeAll(() => server.listen({ onUnhandledRequest: "warn" }));
+beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-function fakeCtx(exec: ReturnType<typeof vi.fn>): ToolContext {
+function fakeCtx(storage: ReturnType<typeof vi.fn>): ToolContext {
   return {
-    client: { executePythonScript: exec },
+    client: { manageComponentStorage: storage },
+    logger: silentLogger,
+  } as unknown as ToolContext;
+}
+
+function realCtx(): ToolContext {
+  return {
+    client: new TouchDesignerClient({ baseUrl: TD_BASE, timeoutMs: 2000 }),
     logger: silentLogger,
   } as unknown as ToolContext;
 }
@@ -38,17 +40,14 @@ function structuredOf(result: CallToolResult): unknown {
   return (result as { structuredContent?: unknown }).structuredContent;
 }
 
-function bridgeOk(data: unknown) {
-  return vi.fn().mockResolvedValue({ stdout: JSON.stringify({ ok: true, data }) });
+function bridgeOk(data: Record<string, unknown> | null, warnings: string[] = []) {
+  return vi.fn().mockResolvedValue({ ok: true, data, warnings });
 }
 
 function bridgeErr(error: string) {
-  return vi.fn().mockResolvedValue({ stdout: JSON.stringify({ ok: false, error }) });
+  return vi.fn().mockResolvedValue({ ok: false, data: null, error, warnings: [] });
 }
 
-// ---------------------------------------------------------------------------
-// Schema
-// ---------------------------------------------------------------------------
 describe("manageComponentStorageSchema", () => {
   it("accepts list action without key", () => {
     expect(() =>
@@ -76,56 +75,23 @@ describe("manageComponentStorageSchema", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// buildManageComponentStorageScript — payload round-trip
-// ---------------------------------------------------------------------------
-describe("buildManageComponentStorageScript", () => {
-  it("embeds path and action in the base64 payload", () => {
-    const script = buildManageComponentStorageScript({
-      path: "/project1/myComp",
-      action: "list",
-    });
-    const b64 = /b64decode\("([^"]+)"\)/.exec(script)?.[1];
-    if (!b64) throw new Error("no base64 payload found in script");
-    const payload = JSON.parse(Buffer.from(b64, "base64").toString("utf8"));
-    expect(payload.path).toBe("/project1/myComp");
-    expect(payload.action).toBe("list");
-  });
-
-  it("encodes key and value for set", () => {
-    const script = buildManageComponentStorageScript({
-      path: "/project1/c",
-      action: "set",
-      key: "brightness",
-      value: 0.8,
-    });
-    const b64 = /b64decode\("([^"]+)"\)/.exec(script)?.[1];
-    if (!b64) throw new Error("no base64 payload found in script");
-    const payload = JSON.parse(Buffer.from(b64, "base64").toString("utf8"));
-    expect(payload.key).toBe("brightness");
-    expect(payload.value).toBe(0.8);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// manageComponentStorageImpl
-// ---------------------------------------------------------------------------
 describe("manageComponentStorageImpl", () => {
-  it("list: returns all keys+values from bridge", async () => {
+  it("list: returns all JSON keys and warnings from the typed endpoint", async () => {
     const data = { brightness: 0.8, scene: "intro" };
-    const ctx = fakeCtx(bridgeOk(data));
-    const result = await manageComponentStorageImpl(ctx, {
+    const storage = bridgeOk(data, ["opaque"]);
+    const result = await manageComponentStorageImpl(fakeCtx(storage), {
       path: "/project1/base",
       action: "list",
     });
     expect(result.isError).toBeFalsy();
-    const sc = structuredOf(result) as { data: unknown };
+    expect(storage).toHaveBeenCalledWith("/project1/base", "list", undefined, undefined);
+    const sc = structuredOf(result) as { data: unknown; warnings: string[] };
     expect(sc.data).toEqual(data);
+    expect(sc.warnings).toEqual(["opaque"]);
   });
 
   it("get: returns existing key value", async () => {
-    const ctx = fakeCtx(bridgeOk({ brightness: 0.8 }));
-    const result = await manageComponentStorageImpl(ctx, {
+    const result = await manageComponentStorageImpl(fakeCtx(bridgeOk({ brightness: 0.8 })), {
       path: "/project1/base",
       action: "get",
       key: "brightness",
@@ -136,19 +102,20 @@ describe("manageComponentStorageImpl", () => {
   });
 
   it("get: missing key returns errorResult", async () => {
-    const ctx = fakeCtx(bridgeErr("key not found: 'missing'"));
-    const result = await manageComponentStorageImpl(ctx, {
-      path: "/project1/base",
-      action: "get",
-      key: "missing",
-    });
+    const result = await manageComponentStorageImpl(
+      fakeCtx(bridgeErr("key not found: 'missing'")),
+      {
+        path: "/project1/base",
+        action: "get",
+        key: "missing",
+      },
+    );
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("key not found");
   });
 
   it("set: echoes stored value back", async () => {
-    const ctx = fakeCtx(bridgeOk({ theme: "dark" }));
-    const result = await manageComponentStorageImpl(ctx, {
+    const result = await manageComponentStorageImpl(fakeCtx(bridgeOk({ theme: "dark" })), {
       path: "/project1/base",
       action: "set",
       key: "theme",
@@ -160,8 +127,7 @@ describe("manageComponentStorageImpl", () => {
   });
 
   it("delete: returns null data", async () => {
-    const ctx = fakeCtx(bridgeOk(null));
-    const result = await manageComponentStorageImpl(ctx, {
+    const result = await manageComponentStorageImpl(fakeCtx(bridgeOk(null)), {
       path: "/project1/base",
       action: "delete",
       key: "brightness",
@@ -172,9 +138,8 @@ describe("manageComponentStorageImpl", () => {
   });
 
   it("TD offline: returns errorResult with connection message", async () => {
-    const exec = vi.fn().mockRejectedValue(new Error("ECONNREFUSED"));
-    const ctx = fakeCtx(exec);
-    const result = await manageComponentStorageImpl(ctx, {
+    const storage = vi.fn().mockRejectedValue(new Error("ECONNREFUSED"));
+    const result = await manageComponentStorageImpl(fakeCtx(storage), {
       path: "/project1/base",
       action: "list",
     });
@@ -182,37 +147,52 @@ describe("manageComponentStorageImpl", () => {
     expect(textOf(result)).toContain("ECONNREFUSED");
   });
 
+  it("missing storage route reports stale bridge and does not call exec", async () => {
+    let execCalled = false;
+    server.use(
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execCalled = true;
+        return HttpResponse.json({ ok: true, data: { stdout: "{}" } });
+      }),
+    );
+    const result = await manageComponentStorageImpl(realCtx(), {
+      path: "/project1/base",
+      action: "list",
+    });
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("POST /api/storage");
+    expect(textOf(result)).toContain("upgrade or reload");
+    expect(execCalled).toBe(false);
+  });
+
   it("get without key: TS validation returns errorResult", async () => {
-    const exec = vi.fn();
-    const ctx = fakeCtx(exec);
-    const result = await manageComponentStorageImpl(ctx, {
+    const storage = vi.fn();
+    const result = await manageComponentStorageImpl(fakeCtx(storage), {
       path: "/project1/base",
       action: "get",
     });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("key is required for get");
-    expect(exec).not.toHaveBeenCalled();
+    expect(storage).not.toHaveBeenCalled();
   });
 
   it("set without value: TS validation returns errorResult", async () => {
-    const exec = vi.fn();
-    const ctx = fakeCtx(exec);
-    const result = await manageComponentStorageImpl(ctx, {
+    const storage = vi.fn();
+    const result = await manageComponentStorageImpl(fakeCtx(storage), {
       path: "/project1/base",
       action: "set",
       key: "theme",
     });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("value is required for set");
-    expect(exec).not.toHaveBeenCalled();
+    expect(storage).not.toHaveBeenCalled();
   });
 
   it("set with non-JSON value: returns errorResult", async () => {
-    const exec = vi.fn();
-    const ctx = fakeCtx(exec);
+    const storage = vi.fn();
     const circular: Record<string, unknown> = {};
-    circular.self = circular; // circular ref — not JSON-serialisable
-    const result = await manageComponentStorageImpl(ctx, {
+    circular.self = circular;
+    const result = await manageComponentStorageImpl(fakeCtx(storage), {
       path: "/project1/base",
       action: "set",
       key: "bad",
@@ -220,18 +200,17 @@ describe("manageComponentStorageImpl", () => {
     });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("JSON-serialisable");
-    expect(exec).not.toHaveBeenCalled();
+    expect(storage).not.toHaveBeenCalled();
   });
 
   it("delete without key: TS validation returns errorResult", async () => {
-    const exec = vi.fn();
-    const ctx = fakeCtx(exec);
-    const result = await manageComponentStorageImpl(ctx, {
+    const storage = vi.fn();
+    const result = await manageComponentStorageImpl(fakeCtx(storage), {
       path: "/project1/base",
       action: "delete",
     });
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain("key is required for delete");
-    expect(exec).not.toHaveBeenCalled();
+    expect(storage).not.toHaveBeenCalled();
   });
 });

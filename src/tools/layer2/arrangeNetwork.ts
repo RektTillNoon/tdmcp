@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { computeLayoutByParent, layoutScript } from "../layout.js";
+import { applyNodePositions, computeLayoutByParent } from "../layout.js";
 import { guardTd, jsonResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
 
@@ -14,6 +14,12 @@ export const arrangeNetworkSchema = z.object({
 });
 type ArrangeNetworkArgs = z.infer<typeof arrangeNetworkSchema>;
 
+interface ArrangeReport {
+  attempted: number;
+  arranged: number;
+  warnings: string[];
+}
+
 export async function arrangeNetworkImpl(ctx: ToolContext, args: ArrangeNetworkArgs) {
   return guardTd(
     async () => {
@@ -21,17 +27,29 @@ export async function arrangeNetworkImpl(ctx: ToolContext, args: ArrangeNetworkA
       const nodes = topology.nodes.map((n) => n.path);
       const edges = topology.connections.map((c) => ({ from: c.source_path, to: c.target_path }));
       const positions = computeLayoutByParent(nodes, edges);
+      const attempted = Object.keys(positions).length;
       if (nodes.length > 0) {
-        await ctx.client.executePythonScript(layoutScript(positions), false);
+        const layout = await applyNodePositions(ctx.client, positions);
+        const warnings = [
+          ...layout.missing.map((path) => `Layout skipped missing node: ${path}`),
+          ...layout.failed.map((item) => `Layout failed for ${item.path}: ${item.error}`),
+        ];
+        return { attempted, arranged: layout.count, warnings };
       }
-      return Object.keys(positions).length;
+      return { attempted, arranged: 0, warnings: [] };
     },
-    (arranged) =>
+    (report: ArrangeReport) =>
       jsonResult(
-        arranged === 0
+        report.attempted === 0
           ? `No nodes to arrange under ${args.path}.`
-          : `Arranged ${arranged} node(s) under ${args.path} into a left→right data-flow layout.`,
-        { path: args.path, arranged, recursive: args.recursive },
+          : `Arranged ${report.arranged}/${report.attempted} node(s) under ${args.path} into a left→right data-flow layout.`,
+        {
+          path: args.path,
+          arranged: report.arranged,
+          attempted: report.attempted,
+          recursive: args.recursive,
+          warnings: report.warnings,
+        },
       ),
   );
 }

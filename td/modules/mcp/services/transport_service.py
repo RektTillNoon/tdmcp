@@ -6,6 +6,7 @@ module imports cleanly off-TD (mirrors ``mcp/services/api_service.py``). Raise
 ``{ok:false,error:{message}}`` envelope.
 
 Verbs (exhaustive, matches the Node-side tool schema):
+  - ``status`` -> no mutation; returns the current timeline state
   - ``play``  -> ``project.play = True``
   - ``pause`` -> ``project.play = False``
   - ``seek``  -> ``me.time.frame = clamp(frame, [startFrame, endFrame])``
@@ -41,7 +42,9 @@ def control(action, frame=None, rate=None, cue_name=None):
 
     project = td.project
 
-    if action == "play":
+    if action == "status":
+        pass
+    elif action == "play":
         project.play = True
     elif action == "pause":
         project.play = False

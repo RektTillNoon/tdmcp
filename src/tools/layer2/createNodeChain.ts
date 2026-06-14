@@ -1,7 +1,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { friendlyTdError } from "../../td-client/types.js";
-import { computeDataflowLayout, type LayoutEdge, layoutScript } from "../layout.js";
+import { applyNodePositions, computeDataflowLayout, type LayoutEdge } from "../layout.js";
 import { errorResult, jsonResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
 import { connectNodesViaBridge } from "./connectHelper.js";
@@ -96,7 +96,11 @@ export async function createNodeChainImpl(
   );
   if (Object.keys(positions).length > 0) {
     try {
-      await ctx.client.executePythonScript(layoutScript(positions), false);
+      const layout = await applyNodePositions(ctx.client, positions);
+      for (const path of layout.missing) warnings.push(`Auto-layout skipped missing node: ${path}`);
+      for (const item of layout.failed) {
+        warnings.push(`Auto-layout failed for ${item.path}: ${item.error}`);
+      }
     } catch (err) {
       warnings.push(`Auto-layout skipped: ${friendlyTdError(err)}`);
     }

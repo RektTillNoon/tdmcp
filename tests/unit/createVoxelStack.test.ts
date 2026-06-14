@@ -185,7 +185,7 @@ describe("create_voxel_stack", () => {
       }),
       http.post(`${TD_BASE}/api/exec`, async () => {
         execCallCount++;
-        // Fail the instancing python block (second exec call after placeInGridScript)
+        // Fail the instancing Python block after setup exec calls.
         if (execCallCount >= 2) {
           return HttpResponse.json(
             { ok: false, error: { message: "instancing failed: geometryCOMP not found" } },

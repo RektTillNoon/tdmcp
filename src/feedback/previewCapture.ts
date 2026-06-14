@@ -33,14 +33,8 @@ export async function capturePreview(
 
 async function isPerformModeActive(client: TouchDesignerClient): Promise<boolean> {
   try {
-    const exec = await client.executePythonScript(
-      "import json\nprint(json.dumps({'perform': bool(op('/').fetch('tdmcp_perform_mode', False))}))",
-      true,
-    );
-    const line = exec.stdout?.trim().split("\n").at(-1);
-    if (!line) return false;
-    const parsed = JSON.parse(line) as { perform?: unknown };
-    return parsed.perform === true;
+    const system = await client.getSystemInfo(["performMode"]);
+    return system.tdmcpPerformMode === true || system.performMode === true;
   } catch {
     return false;
   }

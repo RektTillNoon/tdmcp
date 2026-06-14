@@ -5,6 +5,9 @@ import {
   ApiEnvelopeSchema,
   BatchResultSchema,
   BridgeLogsSchema,
+  ComponentInspectSchema,
+  ComponentStorageActionSchema,
+  ComponentStorageSchema,
   ConnectResultSchema,
   type CreateNodeInput,
   CreateNodeInputSchema,
@@ -14,24 +17,36 @@ import {
   DeleteResultSchema,
   DisconnectResultSchema,
   ExecResultSchema,
+  GridPlacementResultSchema,
   InfoSchema,
+  LayoutPositionsSchema,
+  LayoutResultSchema,
   MethodResultSchema,
   NodeDetailSchema,
   NodeErrorsSchema,
   NodeListSchema,
   NodeRefSchema,
+  NodeRuntimeSchema,
   ParamModesBatchSchema,
   ParamModesSchema,
   PerformanceSchema,
   PerformModeStateSchema,
   PreviewSchema,
   ProjectAnalysisSchema,
+  SerializedNetworkSchema,
   SetParamModeResultSchema,
   SystemInfoSchema,
   type TdBatchOperation,
+  type TdComponentInspect,
+  type TdComponentStorage,
+  type TdComponentStorageAction,
   type TdCustomParams,
+  type TdGridPlacementResult,
+  type TdLayoutPositions,
+  type TdNodeRuntime,
   type TdPerformModeState,
   type TdProjectAnalysis,
+  type TdSerializedNetwork,
   type TdSystemInfo,
   TopologySchema,
   TransportStateSchema,
@@ -276,10 +291,59 @@ export class TouchDesignerClient {
     return this.request("GET", `/api/nodes/${segment(path)}/errors`, NodeErrorsSchema);
   }
 
+  // --- Per-node runtime telemetry (survives ALLOW_EXEC=0) ---
+  getNodeRuntime(path: string, includeInfoChop = false): Promise<TdNodeRuntime> {
+    return this.request(
+      "GET",
+      `/api/nodes/${segment(path)}/runtime`,
+      NodeRuntimeSchema,
+      undefined,
+      {
+        include_info_chop: includeInfoChop || undefined,
+      },
+    );
+  }
+
   // --- Custom-parameter readout (survives ALLOW_EXEC=0) ---
   // Powers serialize_network + inspect_component without a defensive exec walk.
   getCustomParams(path: string): Promise<TdCustomParams> {
     return this.request("GET", `/api/nodes/${segment(path)}/custom_params`, CustomParamsSchema);
+  }
+
+  // --- COMP storage/extension inspection (survives ALLOW_EXEC=0) ---
+  inspectComponent(
+    path: string,
+    includeStorage = true,
+    includeExtensions = true,
+  ): Promise<TdComponentInspect> {
+    return this.request("POST", "/api/inspect_component", ComponentInspectSchema, {
+      path,
+      include_storage: includeStorage,
+      include_extensions: includeExtensions,
+    });
+  }
+
+  // --- Network serialization (survives ALLOW_EXEC=0) ---
+  serializeNetwork(path: string, maxNodes = 200): Promise<TdSerializedNetwork> {
+    return this.request("POST", "/api/serialize", SerializedNetworkSchema, {
+      path,
+      max_nodes: maxNodes,
+    });
+  }
+
+  // --- COMP storage CRUD (survives ALLOW_EXEC=0) ---
+  manageComponentStorage(
+    path: string,
+    action: TdComponentStorageAction,
+    key?: string,
+    value?: unknown,
+  ): Promise<TdComponentStorage> {
+    return this.request("POST", "/api/storage", ComponentStorageSchema, {
+      path,
+      action: ComponentStorageActionSchema.parse(action),
+      key: key ?? null,
+      value: value ?? null,
+    });
   }
 
   getPreview(path: string, width = 640, height = 360) {
@@ -291,6 +355,20 @@ export class TouchDesignerClient {
 
   batch(operations: TdBatchOperation[]) {
     return this.request("POST", "/api/batch", BatchResultSchema, { operations });
+  }
+
+  // --- Network-editor layout (survives TDMCP_BRIDGE_ALLOW_EXEC=0) ---
+  setNodePositions(positions: TdLayoutPositions) {
+    return this.request("POST", "/api/layout", LayoutResultSchema, {
+      positions: LayoutPositionsSchema.parse(positions),
+    });
+  }
+
+  placeNodeInGrid(parentPath: string, nodePath: string): Promise<TdGridPlacementResult> {
+    return this.request("POST", "/api/layout/grid", GridPlacementResultSchema, {
+      parent_path: parentPath,
+      node_path: nodePath,
+    });
   }
 
   getNetworkErrors(path: string) {
@@ -427,7 +505,7 @@ export class TouchDesignerClient {
 
   // --- Timeline transport (survives ALLOW_EXEC=0) ---
   controlTimelineTransport(payload: {
-    action: "play" | "pause" | "seek" | "cue" | "rate";
+    action: "status" | "play" | "pause" | "seek" | "cue" | "rate";
     frame?: number;
     rate?: number;
     cueName?: string;
@@ -435,7 +513,7 @@ export class TouchDesignerClient {
     return this.request("POST", "/api/transport", TransportStateSchema, payload);
   }
 
-  // --- System info (GPU + monitors + perform mode) — survives ALLOW_EXEC=0 ---
+  // --- System info (GPU + monitors + native/advisory perform mode) — survives ALLOW_EXEC=0 ---
   getSystemInfo(include?: Array<"gpu" | "monitors" | "performMode">): Promise<TdSystemInfo> {
     return this.request("GET", "/api/system", SystemInfoSchema, undefined, {
       include: include?.length ? include.join(",") : undefined,

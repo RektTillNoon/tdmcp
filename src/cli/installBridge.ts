@@ -2,6 +2,7 @@ import { cpSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { bridgeModulesDir } from "../utils/paths.js";
+import { readTrimmedSecretFromStdin } from "./secretInput.js";
 
 const DEFAULT_BRIDGE_PORT = 9980;
 const DEFAULT_PALETTE_PACKAGE_NAME = "tdmcp_bridge_package";
@@ -16,9 +17,15 @@ interface InstallBridgeOptions {
   wait: boolean;
   port: number;
   token?: string;
+  tokenStdin: boolean;
   palette: boolean;
   paletteDir?: string;
   packageName: string;
+}
+
+export interface RunInstallBridgeOptions {
+  stdin?: NodeJS.ReadableStream;
+  token?: string;
 }
 
 export interface InstallBridgeResult {
@@ -53,12 +60,25 @@ interface TextportCommands {
  * bridge on inside TouchDesigner. This is what makes the `npx` flow work without
  * cloning the repo: the modules live in the npm cache otherwise.
  */
-export function runInstallBridge(
+export async function runInstallBridge(
   args: string[],
-): Promise<InstallBridgeResult> | InstallBridgeResult {
-  const options = parseInstallBridgeArgs(args);
+  runOptions: RunInstallBridgeOptions = {},
+): Promise<InstallBridgeResult> {
+  const options = parseInstallBridgeArgs(args, runOptions.token);
   if (!options) {
     return { ok: false, detail: "invalid install-bridge arguments" };
+  }
+  if (options.tokenStdin) {
+    try {
+      options.token = await readTrimmedSecretFromStdin(
+        runOptions.stdin ?? process.stdin,
+        "--token-stdin",
+      );
+    } catch (err) {
+      console.error(`[tdmcp] ${err instanceof Error ? err.message : String(err)}`);
+      process.exitCode = 2;
+      return { ok: false, detail: "invalid install-bridge arguments" };
+    }
   }
 
   const dest = join(options.targetRoot, "modules");
@@ -105,11 +125,12 @@ export function runInstallBridge(
       "",
       `  You should see: [tdmcp] bridge running on port ${options.port} (/project1/tdmcp_bridge)`,
       "",
-      "  ⚠ Security: the bridge runs arbitrary Python inside TouchDesigner and the",
+      "  ⚠ Security: the bridge is a privileged TouchDesigner control surface, and the",
       options.token
         ? "    shared token was accepted for verification but is not printed in snippets."
         : "    Web Server DAT listens on all network interfaces.",
       `    Only run it on a trusted network, or firewall port ${options.port} to localhost.`,
+      "    Code-bearing routes also require TDMCP_BRIDGE_ALLOW_EXEC=1 and a token.",
       "",
       "  Prefer not to touch Preferences? Paste this in the Textport instead:",
       "",
@@ -146,7 +167,10 @@ export function runInstallBridge(
   return baseResult;
 }
 
-function parseInstallBridgeArgs(args: string[]): InstallBridgeOptions | undefined {
+function parseInstallBridgeArgs(
+  args: string[],
+  tokenOverride?: string,
+): InstallBridgeOptions | undefined {
   const dirFlag = args.indexOf("--dir");
   const explicitDir = dirFlag !== -1 ? args[dirFlag + 1] : undefined;
   if (dirFlag !== -1 && (!explicitDir || explicitDir.startsWith("-"))) {
@@ -156,11 +180,18 @@ function parseInstallBridgeArgs(args: string[]): InstallBridgeOptions | undefine
   }
 
   const tokenFlag = args.indexOf("--token");
-  const explicitToken = tokenFlag !== -1 ? args[tokenFlag + 1] : undefined;
-  // Tokens generated via randomBytes(...).toString("base64url") can legitimately begin
-  // with "-", so do NOT reject them as a missing-value flag. Only reject undefined / "".
-  if (tokenFlag !== -1 && (explicitToken === undefined || explicitToken === "")) {
-    console.error("[tdmcp] Missing install-bridge --token value.");
+  if (tokenFlag !== -1) {
+    console.error(
+      "[tdmcp] install-bridge --token is not supported because it exposes secrets in argv. Pipe it with --token-stdin.",
+    );
+    process.exitCode = 2;
+    return undefined;
+  }
+  const tokenStdin = args.includes("--token-stdin");
+  if (tokenStdin && tokenOverride) {
+    console.error(
+      "[tdmcp] install-bridge --token-stdin cannot be combined with an injected token.",
+    );
     process.exitCode = 2;
     return undefined;
   }
@@ -210,7 +241,8 @@ function parseInstallBridgeArgs(args: string[]): InstallBridgeOptions | undefine
     verify: args.includes("--verify"),
     wait: args.includes("--wait"),
     port,
-    token: explicitToken,
+    token: tokenOverride,
+    tokenStdin,
     palette: args.includes("--palette") || paletteDirFlag !== -1 || packageNameFlag !== -1,
     paletteDir: explicitPaletteDir,
     packageName: explicitPackageName ?? DEFAULT_PALETTE_PACKAGE_NAME,

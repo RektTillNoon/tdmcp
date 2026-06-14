@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   defaultClientPath,
@@ -162,7 +163,26 @@ describe("parseInitArgs", () => {
     if ("error" in r) expect(r.code).toBe(2);
   });
 
-  it("rejects conflicting --no-token + --token", () => {
+  it("rejects --token without echoing the secret", () => {
+    const r = parseInitArgs(["--token", "secret-token"]);
+    expect("error" in r).toBe(true);
+    if ("error" in r) {
+      expect(r.error).toContain("--token is not supported");
+      expect(r.error).not.toContain("secret-token");
+    }
+  });
+
+  it("rejects conflicting --no-token + --token-stdin", () => {
+    const r = parseInitArgs(["--no-token", "--token-stdin"]);
+    expect("error" in r).toBe(true);
+  });
+
+  it("rejects conflicting --dry-run + --token-stdin", () => {
+    const r = parseInitArgs(["--dry-run", "--token-stdin"]);
+    expect("error" in r).toBe(true);
+  });
+
+  it("rejects legacy conflicting --no-token + --token", () => {
     const r = parseInitArgs(["--no-token", "--token", "abc"]);
     expect("error" in r).toBe(true);
   });
@@ -273,15 +293,10 @@ describe("runInit", () => {
     );
 
     expect(result.ok).toBe(true);
-    expect(deps.runInstallBridge).toHaveBeenCalledWith([
-      "--dir",
-      "/home/artist/tdmcp-bridge",
-      "--port",
-      "9980",
-      "--token",
-      "tok-deadbeef",
-      "--verify",
-    ]);
+    expect(deps.runInstallBridge).toHaveBeenCalledWith(
+      ["--dir", "/home/artist/tdmcp-bridge", "--port", "9980", "--verify"],
+      { token: "tok-deadbeef" },
+    );
     expect(deps.writeInstallClientConfig).toHaveBeenCalledWith(
       "claude",
       "/home/artist/Library/Application Support/Claude/claude_desktop_config.json",
@@ -310,7 +325,10 @@ describe("runInit", () => {
       | undefined;
     expect(args).toBeDefined();
     expect(args).not.toContain("--verify");
-    expect(args).toEqual(expect.arrayContaining(["--token", "tok-deadbeef"]));
+    expect(args).not.toContain("--token");
+    expect((deps.runInstallBridge as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]).toEqual({
+      token: "tok-deadbeef",
+    });
   });
 
   it("--show-token reveals the token in --json", async () => {
@@ -439,21 +457,26 @@ describe("runInit", () => {
     expect(r.ok).toBe(false);
   });
 
-  it("threads --token to bridge install, config init, and client writer", async () => {
+  it("threads --token-stdin to bridge install, config init, and client writer", async () => {
     const fs = makeFs([
       "/Applications/TouchDesigner.app",
       "/home/artist/Library/Application Support/Claude/claude_desktop_config.json",
     ]);
     const { deps } = makeDeps({ fs, platform: "darwin" });
-    const r = await runInit(["--yes", "--json", "--token", "shared-secret-xyz"], deps);
+    deps.stdin = Readable.from(["shared-secret-xyz\n"]);
+
+    const r = await runInit(["--yes", "--json", "--token-stdin"], deps);
     expect(r.ok).toBe(true);
 
-    // 1) Bridge installer received --token <value>
+    // 1) Bridge installer received the token out-of-band.
     const bridgeCall = (deps.runInstallBridge as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as
       | string[]
       | undefined;
     expect(bridgeCall).toBeDefined();
-    expect(bridgeCall).toEqual(expect.arrayContaining(["--token", "shared-secret-xyz"]));
+    expect(bridgeCall).not.toContain("--token");
+    expect((deps.runInstallBridge as ReturnType<typeof vi.fn>).mock.calls[0]?.[1]).toEqual({
+      token: "shared-secret-xyz",
+    });
 
     // 2) Starter config writer received the token in its options
     const configCall = (deps.runConfigInit as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as

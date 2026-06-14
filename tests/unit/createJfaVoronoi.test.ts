@@ -55,44 +55,32 @@ function captureBuild(): {
     http.post(`${TD_BASE}/api/exec`, async ({ request }) => {
       const body = (await request.json()) as { script: string };
       scripts.push(body.script);
-      // Crude parse of fallback connect-via-exec payloads to record (source, target, in-idx).
-      const m =
-        /op\('([^']+)'\)[\s\S]*?op\('([^']+)'\)[\s\S]*?inputConnectors\[(\d+)\]\.connect\(\s*[A-Za-z_]+\.outputConnectors\[(\d+)\]/.exec(
-          body.script,
-        );
-      if (m?.[1] && m[2] && m[3] !== undefined && m[4] !== undefined) {
-        connects.push({
-          source: m[1],
-          target: m[2],
-          targetInput: Number(m[3]),
-          sourceOutput: Number(m[4]),
-        });
-      }
       return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
     }),
-    http.post(`${TD_BASE}/api/batch`, async ({ request }) => {
+    http.post(`${TD_BASE}/api/connect`, async ({ request }) => {
       const body = (await request.json()) as {
-        operations?: Array<{
-          action?: string;
-          source_path?: string;
-          target_path?: string;
-          source_output?: number;
-          target_input?: number;
-        }>;
+        source_path?: string;
+        target_path?: string;
+        source_output?: number;
+        target_input?: number;
       };
-      const results: Array<{ ok: boolean }> = [];
-      for (const op of body.operations ?? []) {
-        if (op.action === "connect") {
-          connects.push({
-            source: String(op.source_path ?? ""),
-            target: String(op.target_path ?? ""),
-            sourceOutput: Number(op.source_output ?? 0),
-            targetInput: Number(op.target_input ?? 0),
-          });
-        }
-        results.push({ ok: true });
-      }
-      return HttpResponse.json({ ok: true, data: { results } });
+      connects.push({
+        source: String(body.source_path ?? ""),
+        target: String(body.target_path ?? ""),
+        sourceOutput: Number(body.source_output ?? 0),
+        targetInput: Number(body.target_input ?? 0),
+      });
+      return HttpResponse.json({
+        ok: true,
+        data: {
+          source_path: body.source_path,
+          target_path: body.target_path,
+          requested_input: body.target_input ?? 0,
+          actual_input: body.target_input ?? 0,
+          source_output: body.source_output ?? 0,
+          connected: true,
+        },
+      });
     }),
   );
   return { scripts, createdTypes, createdNames, connects };

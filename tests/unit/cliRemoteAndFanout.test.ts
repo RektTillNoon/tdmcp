@@ -6,7 +6,7 @@
  * concurrency cap, JSON vs table format, and fail-fast behaviour.
  */
 
-import { Writable } from "node:stream";
+import { Readable, Writable } from "node:stream";
 import { HttpResponse, http } from "msw";
 import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -153,7 +153,38 @@ describe("mixed results", () => {
 // ---------------------------------------------------------------------------
 
 describe("auth token", () => {
-  it("sends Authorization header when --token is provided", async () => {
+  it("rejects --token so bearer tokens do not land in argv", async () => {
+    const errStream = makeStream();
+    const code = await runRemoteFanout(
+      argv({ targets: "127.0.0.1:3939", tool: "manage_cue", token: "mysecret" }),
+      { stdout: makeStream().stream, stderr: errStream.stream, env: {} },
+    );
+
+    expect(code).toBe(1);
+    expect(errStream.output()).toContain("--token is not supported");
+    expect(errStream.output()).not.toContain("mysecret");
+  });
+
+  it("sends Authorization header when TDMCP_FANOUT_TOKEN is provided", async () => {
+    let receivedAuth: string | null = null;
+
+    server.use(
+      http.post(`${BASE_A}/mcp`, ({ request }) => {
+        receivedAuth = request.headers.get("authorization");
+        return jsonRpcOk({ content: [] });
+      }),
+    );
+
+    await runRemoteFanout(argv({ targets: "127.0.0.1:3939", tool: "manage_cue", format: "json" }), {
+      stdout: makeStream().stream,
+      stderr: makeStream().stream,
+      env: { TDMCP_FANOUT_TOKEN: "mysecret" },
+    });
+
+    expect(receivedAuth).toBe("Bearer mysecret");
+  });
+
+  it("sends Authorization header when --token-stdin is provided", async () => {
     let receivedAuth: string | null = null;
 
     server.use(
@@ -164,8 +195,18 @@ describe("auth token", () => {
     );
 
     await runRemoteFanout(
-      argv({ targets: "127.0.0.1:3939", tool: "manage_cue", token: "mysecret", format: "json" }),
-      { stdout: makeStream().stream, stderr: makeStream().stream, env: {} },
+      argv({
+        targets: "127.0.0.1:3939",
+        tool: "manage_cue",
+        "token-stdin": true,
+        format: "json",
+      }),
+      {
+        stdout: makeStream().stream,
+        stderr: makeStream().stream,
+        stdin: Readable.from(["mysecret\n"]),
+        env: {},
+      },
     );
 
     expect(receivedAuth).toBe("Bearer mysecret");
@@ -194,8 +235,12 @@ describe("auth token", () => {
   it("refuses to send a bearer token to non-loopback targets by default", async () => {
     const errStream = makeStream();
     const code = await runRemoteFanout(
-      argv({ targets: "192.0.2.10:3939", tool: "manage_cue", token: "mysecret", format: "json" }),
-      { stdout: makeStream().stream, stderr: errStream.stream, env: {} },
+      argv({ targets: "192.0.2.10:3939", tool: "manage_cue", format: "json" }),
+      {
+        stdout: makeStream().stream,
+        stderr: errStream.stream,
+        env: { TDMCP_FANOUT_TOKEN: "mysecret" },
+      },
     );
 
     expect(code).toBe(1);
@@ -216,11 +261,14 @@ describe("auth token", () => {
       argv({
         targets: "192.0.2.10:3939",
         tool: "manage_cue",
-        token: "mysecret",
         "allow-remote-token": true,
         format: "json",
       }),
-      { stdout: makeStream().stream, stderr: makeStream().stream, env: {} },
+      {
+        stdout: makeStream().stream,
+        stderr: makeStream().stream,
+        env: { TDMCP_FANOUT_TOKEN: "mysecret" },
+      },
     );
 
     expect(code).toBe(0);

@@ -20,12 +20,11 @@ friendly errors).
 ## Commands
 
 ```bash
-# First-time setup (knowledge base must be generated before build/test)
+# First-time setup
 npm install
-npm run import:bottobot      # populates src/knowledge/data from @bottobot/td-mcp
 npm run build                # tsc + tsup + copy-assets -> dist/
 
-# Core PR gates (CI also runs import:bottobot, validate:recipes, build:mcpb, and test:bridge)
+# Core PR gates (CI also runs validate:recipes, build:mcpb, and test:bridge)
 npm run typecheck            # tsc --noEmit
 npm run build
 npm run lint                 # biome check .  (npm run format to auto-fix)
@@ -97,7 +96,9 @@ Response envelopes are Zod-validated in `validators.ts`.
 **Knowledge base.** Committed under `src/knowledge/data` (629 operators, 68 Python
 classes, patterns, GLSL, tutorials), exposed as MCP resources
 (`tdmcp://operators/…`, `tdmcp://recipes/…`, …). It is **regenerated** by
-`npm run import:bottobot`, not hand-edited — Biome ignores that directory.
+`npm run import:bottobot` only when intentionally refreshing the snapshot from a
+temporary local `@bottobot/td-mcp` install; do not hand-edit it. Biome ignores
+that directory.
 
 **Recipes.** Validated network templates as JSON in `recipes/` matching
 `RecipeSchema` (`src/recipes/schema.ts`); instantiated by `apply_recipe`. A
@@ -130,9 +131,10 @@ Notable: `TDMCP_TD_HOST`/`TDMCP_TD_PORT` (bridge, default `127.0.0.1:9980`),
 
 ## Security note
 
-The bridge runs **arbitrary Python inside the TD process** and listens on `9980`
-on all interfaces. For untrusted networks, set `TDMCP_BRIDGE_TOKEN` (both sides)
-and/or `TDMCP_BRIDGE_ALLOW_EXEC=0` in TD's environment. See
+The bridge is a privileged TouchDesigner control surface and its Web Server DAT
+listens on `9980` on all interfaces. Code-bearing routes are disabled by default
+and require both `TDMCP_BRIDGE_ALLOW_EXEC=1` and a non-empty
+`TDMCP_BRIDGE_TOKEN` in TouchDesigner's environment. See
 `docs/reference/architecture.md`.
 
 ## Harness: feature delivery
@@ -351,9 +353,8 @@ backlog of **tdmcp tools that are easy to build**. Complementary to
 **Trigger:** when asked to brainstorm new feature ideas based on what is
 trending in TouchDesigner, asks for "hype" / "trending" features, asks what
 people are doing in TD right now / what's hot, wants tools inspired by
-community trends, or says things like "ideias hype", "novas ideias", "o que
-está em alta", "criar ferramentas para o que está bombando", "tendências do
-TouchDesigner" — including follow-ups (refresh, rescout one surface, re-rank
+community trends, or asks for new feature ideas based on current TouchDesigner
+community momentum — including follow-ups (refresh, rescout one surface, re-rank
 under a different profile, deepen a trend) — use the `tdmcp-hype-scout` skill
 (a fan-out of 5 `td-trend-scout`s → 1 `td-hype-synthesizer`, in
 `.claude/agents/` and `.claude/skills/`). This is the **external ideation**

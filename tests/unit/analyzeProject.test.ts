@@ -22,29 +22,6 @@ function makeCtx(): ToolContext {
   };
 }
 
-/** Decode the base64 payload embedded in a captured /api/exec script. */
-function decodePayload(script: string): { path: string; recursive: boolean } {
-  const b64 = /b64decode\("([^"]+)"\)/.exec(script)?.[1];
-  if (b64 === undefined) throw new Error("no base64 payload in script");
-  return JSON.parse(Buffer.from(b64, "base64").toString("utf8"));
-}
-
-/** Override /api/exec to capture the script and return a crafted JSON report on stdout. */
-function captureWithReport(report: unknown): { scripts: string[] } {
-  const scripts: string[] = [];
-  server.use(
-    http.post(`${TD_BASE}/api/exec`, async ({ request }) => {
-      const body = (await request.json()) as { script: string };
-      scripts.push(body.script);
-      return HttpResponse.json({
-        ok: true,
-        data: { result: null, stdout: `${JSON.stringify(report)}\n` },
-      });
-    }),
-  );
-  return { scripts };
-}
-
 const CRAFTED_REPORT = {
   path: "/project1",
   recursive: true,
@@ -64,31 +41,56 @@ const CRAFTED_REPORT = {
   warnings: [],
 };
 
-describe("analyze_project", () => {
-  it("sends the walk + payload (path, recursive) to the bridge", async () => {
-    const { scripts } = captureWithReport(CRAFTED_REPORT);
-    const result = await analyzeProjectImpl(makeCtx(), { path: "/project1", recursive: true });
-    expect(result.isError).toBeFalsy();
+function mockAnalysis(report: unknown = CRAFTED_REPORT) {
+  const hits: Array<{ pathname: string; recursive: string | null }> = [];
+  server.use(
+    http.get(`${TD_BASE}/api/projects/:seg/analysis`, ({ request }) => {
+      const url = new URL(request.url);
+      hits.push({
+        pathname: url.pathname,
+        recursive: url.searchParams.get("recursive"),
+      });
+      return HttpResponse.json({ ok: true, data: report });
+    }),
+  );
+  return hits;
+}
 
-    expect(scripts).toHaveLength(1);
-    const script = scripts[0] ?? "";
-    // The analysis walks descendants inside TD.
-    expect(script).toContain("findChildren");
-    expect(script).toContain("outputConnectors");
-    // The payload carries the requested root + recursion flag.
-    const payload = decodePayload(script);
-    expect(payload).toEqual({ path: "/project1", recursive: true });
+function textOf(result: Awaited<ReturnType<typeof analyzeProjectImpl>>): string {
+  return result.content
+    .filter((c): c is { type: "text"; text: string } => c.type === "text")
+    .map((c) => c.text)
+    .join("\n");
+}
+
+describe("analyze_project", () => {
+  it("requests the typed project-analysis endpoint with path and recursion", async () => {
+    const hits = mockAnalysis();
+    const result = await analyzeProjectImpl(makeCtx(), { path: "/project1", recursive: true });
+
+    expect(result.isError).toBeFalsy();
+    expect(hits).toEqual([
+      {
+        pathname: `/api/projects/${encodeURIComponent("/project1")}/analysis`,
+        recursive: "true",
+      },
+    ]);
   });
 
-  it("passes recursive:false through to the payload", async () => {
-    const { scripts } = captureWithReport({ ...CRAFTED_REPORT, recursive: false });
-    await analyzeProjectImpl(makeCtx(), { path: "/project1/sys", recursive: false });
-    const payload = decodePayload(scripts[0] ?? "");
-    expect(payload).toEqual({ path: "/project1/sys", recursive: false });
+  it("passes recursive:false through to the endpoint", async () => {
+    const hits = mockAnalysis({ ...CRAFTED_REPORT, path: "/project1/sys", recursive: false });
+    const result = await analyzeProjectImpl(makeCtx(), {
+      path: "/project1/sys",
+      recursive: false,
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(hits[0]?.pathname).toBe(`/api/projects/${encodeURIComponent("/project1/sys")}/analysis`);
+    expect(hits[0]?.recursive).toBe("false");
   });
 
   it("surfaces unused / broken file deps / orphan COMPs in structuredContent", async () => {
-    captureWithReport(CRAFTED_REPORT);
+    mockAnalysis();
     const result = await analyzeProjectImpl(makeCtx(), { path: "/project1", recursive: true });
     const data = (
       result as {
@@ -100,6 +102,7 @@ describe("analyze_project", () => {
         };
       }
     ).structuredContent;
+
     expect(data?.unused).toHaveLength(1);
     expect(data?.broken_file_deps[0]?.par).toBe("file");
     expect(data?.orphan_comps).toHaveLength(1);
@@ -107,26 +110,49 @@ describe("analyze_project", () => {
   });
 
   it("writes a friendly one-line summary with the counts", async () => {
-    captureWithReport(CRAFTED_REPORT);
+    mockAnalysis();
     const result = await analyzeProjectImpl(makeCtx(), { path: "/project1", recursive: true });
-    const text = result.content.find((c) => c.type === "text") as { text: string } | undefined;
-    expect(text?.text).toBe(
+
+    expect(textOf(result)).toBe(
       "Analyzed /project1: 5 node(s), 1 likely-unused, 1 broken file dep(s), 1 orphan COMP(s).",
     );
   });
 
-  it("returns an isError result (no throw) when the bridge reports a fatal", async () => {
-    captureWithReport({ ...CRAFTED_REPORT, fatal: "Network not found: /nope" });
+  it("normalizes partial forward-compatible endpoint reports", async () => {
+    mockAnalysis({ path: "/project1", warnings: ["partial"] });
+    const result = await analyzeProjectImpl(makeCtx(), { path: "/project1", recursive: true });
+    const data = (
+      result as {
+        structuredContent?: {
+          recursive: boolean;
+          counts: { nodes: number; by_family: Record<string, number> };
+          unused: unknown[];
+          warnings: string[];
+        };
+      }
+    ).structuredContent;
+
+    expect(result.isError).toBeFalsy();
+    expect(data?.recursive).toBe(true);
+    expect(data?.counts).toEqual({ nodes: 0, by_family: {} });
+    expect(data?.unused).toEqual([]);
+    expect(data?.warnings).toEqual(["partial"]);
+  });
+
+  it("returns an isError result when the bridge reports a fatal", async () => {
+    mockAnalysis({ ...CRAFTED_REPORT, fatal: "Network not found: /nope" });
     const result = await analyzeProjectImpl(makeCtx(), { path: "/nope", recursive: true });
+
     expect(result.isError).toBe(true);
-    const text = result.content.find((c) => c.type === "text") as { text: string } | undefined;
-    expect(text?.text).toContain("Network not found: /nope");
+    expect(textOf(result)).toContain("Network not found: /nope");
   });
 
   it("does not throw when TD is unreachable — returns a friendly error", async () => {
-    server.use(http.post(`${TD_BASE}/api/exec`, () => HttpResponse.error()));
+    server.use(http.get(`${TD_BASE}/api/projects/:seg/analysis`, () => HttpResponse.error()));
     const result = await analyzeProjectImpl(makeCtx(), { path: "/project1", recursive: true });
+
     expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("Cannot reach TouchDesigner");
   });
 
   it("defaults path to /project1 and recursive to true", () => {
@@ -135,36 +161,20 @@ describe("analyze_project", () => {
     expect(parsed.recursive).toBe(true);
   });
 
-  it("prefers REST endpoint when present (no exec roundtrip)", async () => {
+  it("reports a stale bridge when the typed endpoint is absent and does not call exec", async () => {
     let execCalls = 0;
-    let analysisHits = 0;
     server.use(
-      http.get(`${TD_BASE}/api/projects/:seg/analysis`, ({ request }) => {
-        analysisHits += 1;
-        const url = new URL(request.url);
-        expect(url.searchParams.get("recursive")).toBe("true");
-        return HttpResponse.json({ ok: true, data: CRAFTED_REPORT });
-      }),
       http.post(`${TD_BASE}/api/exec`, () => {
         execCalls += 1;
-        return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
+        return HttpResponse.json({ ok: true, data: { result: null, stdout: "{}" } });
       }),
     );
-    const result = await analyzeProjectImpl(makeCtx(), { path: "/project1", recursive: true });
-    expect(result.isError).toBeFalsy();
-    expect(analysisHits).toBe(1);
-    expect(execCalls).toBe(0);
-    const data = (result as { structuredContent?: { unused: unknown[] } }).structuredContent;
-    expect(data?.unused).toHaveLength(1);
-  });
 
-  it("falls back to /api/exec when the REST endpoint is absent (404)", async () => {
-    // tdMock default already returns 404 for /api/projects/*/analysis. Confirm
-    // the tool still produces the same shape via the legacy exec path.
-    const { scripts } = captureWithReport(CRAFTED_REPORT);
     const result = await analyzeProjectImpl(makeCtx(), { path: "/project1", recursive: true });
-    expect(result.isError).toBeFalsy();
-    expect(scripts).toHaveLength(1);
-    expect(scripts[0]).toContain("findChildren");
+
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("GET /api/projects/{path}/analysis");
+    expect(textOf(result)).toContain("upgrade or reload");
+    expect(execCalls).toBe(0);
   });
 });

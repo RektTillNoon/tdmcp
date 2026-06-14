@@ -12,6 +12,7 @@
 
 import { z } from "zod";
 import { isLoopbackHost } from "../utils/network.js";
+import { readTrimmedSecretFromStdin } from "./secretInput.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -90,8 +91,9 @@ export type FanoutArgs = z.infer<typeof FanoutArgsSchema>;
 function parseArgv(
   argv: string[],
   env: Record<string, string | undefined>,
-): { ok: true; args: FanoutArgs } | { ok: false; message: string } {
+): { ok: true; args: FanoutArgs; tokenStdin: boolean } | { ok: false; message: string } {
   const raw: Record<string, unknown> = {};
+  let tokenStdin = false;
 
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i] ?? "";
@@ -123,8 +125,13 @@ function parseArgv(
       raw.timeoutMs = parseInt(val, 10);
       i++;
     } else if (flag === "--token" && val !== undefined) {
-      raw.token = val;
-      i++;
+      return {
+        ok: false,
+        message:
+          "--token is not supported because it exposes secrets in argv. Pipe it with --token-stdin or set TDMCP_FANOUT_TOKEN.",
+      };
+    } else if (flag === "--token-stdin") {
+      tokenStdin = true;
     } else if (flag === "--scheme" && val !== undefined) {
       raw.scheme = val;
       i++;
@@ -142,7 +149,7 @@ function parseArgv(
   }
 
   // env fallback for token
-  if (raw.token === undefined && env.TDMCP_FANOUT_TOKEN !== undefined) {
+  if (!tokenStdin && raw.token === undefined && env.TDMCP_FANOUT_TOKEN !== undefined) {
     raw.token = env.TDMCP_FANOUT_TOKEN;
   }
 
@@ -151,7 +158,7 @@ function parseArgv(
     const msg = result.error.issues.map((i) => i.message).join("; ");
     return { ok: false, message: `Invalid arguments: ${msg}` };
   }
-  return { ok: true, args: result.data };
+  return { ok: true, args: result.data, tokenStdin };
 }
 
 function remoteTokenTarget(args: FanoutArgs): string | undefined {
@@ -391,6 +398,7 @@ function formatTable(report: FanoutReport, stdout: NodeJS.WritableStream): void 
 export interface FanoutOpts {
   stdout?: NodeJS.WritableStream;
   stderr?: NodeJS.WritableStream;
+  stdin?: NodeJS.ReadableStream;
   env?: Record<string, string | undefined>;
   now?: () => number;
 }
@@ -406,7 +414,19 @@ export async function runRemoteFanout(argv: string[], opts: FanoutOpts = {}): Pr
     return 1;
   }
 
-  const { args: fanoutArgs } = parsed;
+  let fanoutArgs = parsed.args;
+  if (parsed.tokenStdin) {
+    try {
+      fanoutArgs = {
+        ...fanoutArgs,
+        token: await readTrimmedSecretFromStdin(opts.stdin ?? process.stdin, "--token-stdin"),
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      stderr.write(`[tdmcp fanout] ${message}\n`);
+      return 1;
+    }
+  }
   const unsafeTokenTarget = remoteTokenTarget(fanoutArgs);
   if (unsafeTokenTarget) {
     stderr.write(
