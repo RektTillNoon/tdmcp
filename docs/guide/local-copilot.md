@@ -45,17 +45,19 @@ so nothing has to move.
 
 ## Start it
 
-The quickest path needs no clone — just Node and Ollama installed:
+Use this fork's source build:
 
 ```bash
-# one-time: install Ollama from https://ollama.com, then optionally pre-pull a model
-ollama pull qwen2.5:3b      # optional — the UI also has a one-click pull
-
-npx --yes --package=@dpantani/tdmcp tdmcp chat # opens http://127.0.0.1:4141 in your browser
+git clone https://github.com/RektTillNoon/tdmcp.git
+cd tdmcp
+npm install
+npm run build
+node dist/index.js chat      # opens http://127.0.0.1:4141 in your browser
 ```
 
-If you already cloned and built tdmcp (the [from-source path](/guide/install#other-clients)),
-the command is simply `tdmcp chat` (or `node dist/index.js chat`).
+Install Ollama from [ollama.com](https://ollama.com) first; `tdmcp chat` starts
+the daemon for you if it is not already running. You can optionally pre-pull the
+default model with `ollama pull qwen2.5:3b`; the UI also has a one-click pull.
 
 `tdmcp chat` **starts Ollama for you** if the daemon isn't up — detached and left
 running, so closing the chat never takes your model offline. Useful flags:
@@ -119,7 +121,7 @@ the bridge because OS automation was blocked, open the **Textport**
 (**Dialogs → Textport and DATs**), paste this one line, and press Enter:
 
 ```python
-import urllib.request; exec(urllib.request.urlopen("https://github.com/Pantani/tdmcp/raw/main/td/bootstrap.py").read().decode())
+import urllib.request; exec(urllib.request.urlopen("https://github.com/RektTillNoon/tdmcp/raw/main/td/bootstrap.py").read().decode())
 ```
 
 You should see `[tdmcp] bridge running on port 9980`. See

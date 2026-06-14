@@ -92,9 +92,11 @@ The manifest lives at `dxt/manifest.json`. It declares a `node` server with
 
 ## 3. Publish to npm
 
-The package is public and published as the scoped npm package
-`@dpantani/tdmcp`. The unscoped `tdmcp` name is blocked by npm's similarity
-policy, so releases must stay on the scoped package.
+This fork has not been republished under a fork-owned npm package name yet. Do
+not publish under the old upstream scope unless you intentionally retain that
+identity and have the required npm access. Before the first public npm release of
+this fork, choose the package identifier, update `package.json`,
+`server.json`, and `safeskill.manifest.json`, then run the release gates.
 
 ```bash
 npm run build
@@ -105,8 +107,8 @@ npm publish --access public
 
 - `prepublishOnly` guarantees a fresh build and a passing test suite run before
   anything is published.
-- Scoped npm packages default to restricted access, so `publishConfig.access`
-  and the manual command both keep the release public.
+- Scoped npm packages default to restricted access, so keep `publishConfig.access`
+  and the manual command aligned with the chosen package identifier.
 - The GitHub tag-release workflow publishes the `.mcpb` GitHub Release asset
   but leaves npm manual by default. It only auto-publishes npm when repository
   variable `TDMCP_AUTO_NPM_PUBLISH=true` and `NPM_TOKEN` are both configured.

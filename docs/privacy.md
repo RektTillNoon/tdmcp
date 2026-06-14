@@ -79,7 +79,7 @@ files you created remain under your control on your own disk.
 ## Contact
 
 Questions about this policy? Please open an issue at
-[github.com/Pantani/tdmcp/issues](https://github.com/Pantani/tdmcp/issues).
+[github.com/RektTillNoon/tdmcp/issues](https://github.com/RektTillNoon/tdmcp/issues).
 
 ## Changes
 

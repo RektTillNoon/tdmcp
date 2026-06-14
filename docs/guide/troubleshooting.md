@@ -127,5 +127,5 @@ bypass, and range parameters.
 
 ## Still stuck?
 
-Open an issue at [github.com/Pantani/tdmcp/issues](https://github.com/Pantani/tdmcp/issues).
+Open an issue at [github.com/RektTillNoon/tdmcp/issues](https://github.com/RektTillNoon/tdmcp/issues).
 Developers: the [reference docs](/reference/architecture) cover deeper diagnostics.

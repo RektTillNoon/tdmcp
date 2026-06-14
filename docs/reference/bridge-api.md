@@ -39,8 +39,7 @@ it prints the manual Textport command to run.
 For repeat use across projects, stage the modules and export the Palette package:
 
 ```bash
-npx --yes --package=@dpantani/tdmcp tdmcp install-bridge --palette
-# or, from a clone after build:
+# from a clone of this fork after build:
 node dist/index.js install-bridge --palette
 ```
 
@@ -55,7 +54,7 @@ bridge. Advanced exports can use `--palette-dir <path>` and
 (`Dialogs → Textport and DATs`):
 
 ```python
-import urllib.request; exec(urllib.request.urlopen("https://github.com/Pantani/tdmcp/raw/main/td/bootstrap.py").read().decode())
+import urllib.request; exec(urllib.request.urlopen("https://github.com/RektTillNoon/tdmcp/raw/main/td/bootstrap.py").read().decode())
 ```
 
 Downloads the bridge to `~/tdmcp-bridge/modules` and starts it on port 9980.
@@ -68,8 +67,7 @@ Downloads the bridge to `~/tdmcp-bridge/modules` and starts it on port 9980.
 from mcp import install; install.run()
 ```
 
-**C. From the terminal.** `npx --yes --package=@dpantani/tdmcp tdmcp install-bridge` (or
-`node dist/index.js install-bridge` from a clone) copies the bridge to
+**C. From the terminal.** `node dist/index.js install-bridge` from a clone copies the bridge to
 `~/tdmcp-bridge` and prints exactly what to paste.
 
 You should see `[tdmcp] bridge running on port 9980 (/project1/tdmcp_bridge)`.
@@ -96,7 +94,7 @@ Save your project as your **Default Project**, or use the self-installing
 `td/startup.py` in an Execute DAT (toggle **Start** and **Create** on). `install()`
 is idempotent, so it's safe to leave in place permanently. Full manual
 (Web-Server-DAT-by-hand) steps are in the
-[TouchDesigner bridge folder](https://github.com/Pantani/tdmcp/tree/main/td).
+[TouchDesigner bridge folder](https://github.com/RektTillNoon/tdmcp/tree/main/td).
 
 ## Endpoints
 

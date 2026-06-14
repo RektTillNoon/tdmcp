@@ -23,37 +23,27 @@ Codex-specific path. For the full picture see [Install](/guide/install).
 
 ## Connect tdmcp to Codex
 
-You can register tdmcp from the published npm package (no clone) or from a local
-build. Either way Codex launches it as a stdio MCP server.
+Register tdmcp from this fork's source build. Codex launches it as a stdio MCP
+server.
 
 ::: tip Let Codex do it for you
 Paste this into Codex and it installs and wires everything itself, stopping only
 if TouchDesigner automation is blocked:
 
 ```text
-Install and connect tdmcp for me using the official install guide:
-https://pantani.github.io/tdmcp/guide/install
+Install and connect tdmcp from the maintained fork:
+https://github.com/RektTillNoon/tdmcp
 Do every step yourself. Use the CLI auto-start path first, and only stop for the
 manual TouchDesigner Textport fallback if OS automation is blocked.
 ```
 :::
 
-### Option A — from npm (no clone)
-
-Add tdmcp to `~/.codex/config.toml` (merge into any existing `[mcp_servers.*]`):
-
-```toml
-[mcp_servers.tdmcp]
-command = "npx"
-args = ["--yes", "--package=@dpantani/tdmcp", "tdmcp"]
-```
-
-### Option B — from a local build
+### From a local build
 
 Clone and build, then point Codex at `dist/index.js`:
 
 ```bash
-git clone https://github.com/Pantani/tdmcp.git
+git clone https://github.com/RektTillNoon/tdmcp.git
 cd tdmcp
 npm run setup   # installs, builds, and prints the exact connect line
 node dist/index.js init --yes --open-td
@@ -85,7 +75,7 @@ automation was blocked, open the **Textport** (**Dialogs → Textport and DATs**
 paste this one line, and press Enter:
 
 ```python
-import urllib.request; exec(urllib.request.urlopen("https://github.com/Pantani/tdmcp/raw/main/td/bootstrap.py").read().decode())
+import urllib.request; exec(urllib.request.urlopen("https://github.com/RektTillNoon/tdmcp/raw/main/td/bootstrap.py").read().decode())
 ```
 
 You should see `[tdmcp] bridge running on port 9980`. See

@@ -15,16 +15,28 @@ You don't need to do any of this by hand. Paste this one message into your AI an
 it installs everything for you:
 
 ```text
-Install and connect tdmcp for me using the official install guide:
-https://pantani.github.io/tdmcp/guide/install
+Install and connect tdmcp from the maintained fork:
+https://github.com/RektTillNoon/tdmcp
 Do every step yourself. Use the CLI auto-start path first, and only stop for the
 manual TouchDesigner Textport fallback if OS automation is blocked.
 ```
 :::
 
-## 1. Download the extension
+## 1. Download or build the extension
 
-**[⬇ Download tdmcp.mcpb](https://github.com/Pantani/tdmcp/releases/latest/download/tdmcp.mcpb)**
+Use a release bundle from this fork when one is published:
+
+**[⬇ Download tdmcp.mcpb](https://github.com/RektTillNoon/tdmcp/releases/latest/download/tdmcp.mcpb)**
+
+Until then, build the bundle locally from this fork:
+
+```bash
+git clone https://github.com/RektTillNoon/tdmcp.git
+cd tdmcp
+npm install
+npm run build
+npm run build:mcpb
+```
 
 An `.mcpb` (MCP Bundle) is a single file Claude Desktop installs as an extension.
 The server is inside it — nothing else to download. (`.mcpb` is the current format;
@@ -87,7 +99,7 @@ If it returns JSON, the bridge is live.
 3. Paste this **one line** and press **Enter**:
 
    ```python
-   import urllib.request; exec(urllib.request.urlopen("https://github.com/Pantani/tdmcp/raw/main/td/bootstrap.py").read().decode())
+   import urllib.request; exec(urllib.request.urlopen("https://github.com/RektTillNoon/tdmcp/raw/main/td/bootstrap.py").read().decode())
    ```
 
 You should see:
@@ -104,13 +116,7 @@ It is safe and reversible. To remove it later, paste
 This installs `tdmcp_bridge_package` into TouchDesigner's Palette so each new
 project is just drag, click **Install**, and start working.
 
-1. In a terminal, run:
-
-   ```bash
-   npx --yes --package=@dpantani/tdmcp tdmcp install-bridge --palette
-   ```
-
-   Working from a clone? Use:
+1. From a clone of this fork, run:
 
    ```bash
    node dist/index.js install-bridge --palette
@@ -167,7 +173,7 @@ and wires everything itself, stopping only for the TouchDesigner step in
 Or wire it by hand:
 
 ```bash
-git clone https://github.com/Pantani/tdmcp.git
+git clone https://github.com/RektTillNoon/tdmcp.git
 cd tdmcp
 npm run setup   # installs, builds, and prints the exact line to connect your client
 node dist/index.js init --yes --open-td

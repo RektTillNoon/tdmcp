@@ -1,18 +1,19 @@
 # MindDesigner (tdmcp) — TouchDesigner MCP server
 
-[![CI](https://github.com/Pantani/tdmcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Pantani/tdmcp/actions/workflows/ci.yml)
-[![Docs](https://github.com/Pantani/tdmcp/actions/workflows/docs.yml/badge.svg)](https://pantani.github.io/tdmcp/)
-[![npm version](https://img.shields.io/npm/v/@dpantani/tdmcp?logo=npm&color=cb3837)](https://www.npmjs.com/package/@dpantani/tdmcp)
-[![Node.js](https://img.shields.io/node/v/@dpantani/tdmcp?logo=nodedotjs&color=339933)](https://nodejs.org)
+[![CI](https://github.com/RektTillNoon/tdmcp/actions/workflows/ci.yml/badge.svg)](https://github.com/RektTillNoon/tdmcp/actions/workflows/ci.yml)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D20-339933?logo=nodedotjs)](https://nodejs.org)
 [![MCP server](https://img.shields.io/badge/MCP-server-000?logo=modelcontextprotocol&logoColor=white)](https://modelcontextprotocol.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![tdmcp MCP server](https://glama.ai/mcp/servers/Pantani/tdmcp/badges/score.svg)](https://glama.ai/mcp/servers/Pantani/tdmcp)
 
 **tdmcp is a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server
 for [TouchDesigner](https://derivative.ca)** — build TouchDesigner from plain
 language. You describe a visual to an AI assistant (Claude, Claude Code, Cursor,
 Codex); the AI builds the actual network of nodes inside your project, checks it
 for errors, and shows you a preview.
+
+This fork is maintained at **[RektTillNoon/tdmcp](https://github.com/RektTillNoon/tdmcp)**.
+It intentionally diverges from the original upstream project and treats this
+fork's `main` branch as canonical.
 
 > *"Create a feedback tunnel from noise with blur and displace, then add bloom and
 > output it to a window."*
@@ -29,19 +30,20 @@ It works because it pairs two things every other tool was missing:
   create → verify → preview loop so the AI can see and fix its own work. Every
   generated network is auto-arranged into a readable left→right layout.
 
-## 📖 Documentation
+## Documentation
 
-Full guides and reference live on the **docs site → <https://pantani.github.io/tdmcp/>**
+Guides and reference live in this repository until this fork publishes its own
+docs site.
 
 | For artists / musicians | For developers |
 | --- | --- |
-| [What is tdmcp?](https://pantani.github.io/tdmcp/guide/what-is-tdmcp) | [Architecture](https://pantani.github.io/tdmcp/reference/architecture) |
-| [Install (no terminal)](https://pantani.github.io/tdmcp/guide/install) | [Tools reference](https://pantani.github.io/tdmcp/reference/tools) |
-| [Your first visual](https://pantani.github.io/tdmcp/guide/first-visual) | [Environment variables](https://pantani.github.io/tdmcp/reference/environment) |
-| [Shader Park](https://pantani.github.io/tdmcp/guide/shader-park) | [CLI & local copilot](https://pantani.github.io/tdmcp/reference/cli) |
-| [Prompt cookbook](https://pantani.github.io/tdmcp/guide/prompt-cookbook) | [Bridge & REST API](https://pantani.github.io/tdmcp/reference/bridge-api) |
-| [Recipe gallery](https://pantani.github.io/tdmcp/guide/recipes) | [Roadmap](docs/ROADMAP.md) |
-| [Troubleshooting](https://pantani.github.io/tdmcp/guide/troubleshooting) | [Deployment](docs/DEPLOYMENT.md) |
+| [What is tdmcp?](docs/guide/what-is-tdmcp.md) | [Architecture](docs/reference/architecture.md) |
+| [Install](docs/guide/install.md) | [Tools reference](docs/reference/tools.md) |
+| [Your first visual](docs/guide/first-visual.md) | [Environment variables](docs/reference/environment.md) |
+| [Shader Park](docs/guide/shader-park.md) | [CLI & local copilot](docs/reference/cli.md) |
+| [Prompt cookbook](docs/guide/prompt-cookbook.md) | [Bridge & REST API](docs/reference/bridge-api.md) |
+| [Recipe gallery](docs/guide/recipes.md) | [Roadmap](docs/ROADMAP.md) |
+| [Troubleshooting](docs/guide/troubleshooting.md) | [Deployment](docs/DEPLOYMENT.md) |
 
 ## How it works
 
@@ -80,8 +82,8 @@ You set up **two sides**: your **AI** (so it gets the tdmcp tools) and
 **Cursor**? Paste this one message in:
 
 ```text
-Install and connect tdmcp for me using the official install guide:
-https://pantani.github.io/tdmcp/guide/install
+Install and connect tdmcp from the maintained fork:
+https://github.com/RektTillNoon/tdmcp
 Do every step yourself. Use the CLI auto-start path first, and only stop for the
 manual TouchDesigner Textport fallback if OS automation is blocked.
 ```
@@ -90,16 +92,24 @@ It clones, builds, wires your MCP client, launches TouchDesigner when possible,
 and tries the bridge start automatically on macOS. If your OS blocks app
 automation, it prints the exact one-line TouchDesigner fallback.
 
-**🟢 Claude Desktop — one-click `.mcpb` (no terminal, no Node).** Download
-**[tdmcp.mcpb](https://github.com/Pantani/tdmcp/releases/latest/download/tdmcp.mcpb)**,
-then in Claude Desktop open **Settings → Extensions** and install it (drag it in or
-**Install from file**). Leave host/port at `127.0.0.1` / `9980`. Full walkthrough:
-[the install guide](https://pantani.github.io/tdmcp/guide/install).
+**🟢 Claude Desktop — `.mcpb` extension.** Use a release bundle from this fork
+when one is published:
+**[tdmcp.mcpb](https://github.com/RektTillNoon/tdmcp/releases/latest/download/tdmcp.mcpb)**.
+Until then, build it locally after cloning:
+
+```bash
+npm run build
+npm run build:mcpb
+```
+
+Then in Claude Desktop open **Settings → Extensions** and install
+`tdmcp.mcpb` (drag it in or **Install from file**). Leave host/port at
+`127.0.0.1` / `9980`. Full walkthrough: [the install guide](docs/guide/install.md).
 
 **🛠️ Claude Code / Codex / Cursor — build from source.**
 
 ```bash
-git clone https://github.com/Pantani/tdmcp.git
+git clone https://github.com/RektTillNoon/tdmcp.git
 cd tdmcp
 npm run setup   # installs, builds, and prints the exact line to connect your client
 node dist/index.js init --yes --open-td
@@ -120,14 +130,14 @@ open the **Textport** (`Dialogs → Textport and DATs`), paste this **one line**
 and press Enter:
 
 ```python
-import urllib.request; exec(urllib.request.urlopen("https://github.com/Pantani/tdmcp/raw/main/td/bootstrap.py").read().decode())
+import urllib.request; exec(urllib.request.urlopen("https://github.com/RektTillNoon/tdmcp/raw/main/td/bootstrap.py").read().decode())
 ```
 
 You should see `[tdmcp] bridge running on port 9980 (/project1/tdmcp_bridge)`. ✅
 It's safe and reversible — it adds one tidy component; remove it later with
 `from mcp import install; install.uninstall()`. Other install methods (module
 path, terminal, reusable `.tox`) are in the
-[bridge docs](https://pantani.github.io/tdmcp/reference/bridge-api).
+[bridge docs](docs/reference/bridge-api.md).
 
 ### Make something
 
@@ -137,12 +147,12 @@ With TouchDesigner open and your AI connected, ask in plain language:
 
 The AI builds the network, checks it for errors, and returns a thumbnail. Iterate:
 *"make it warmer," "add a feedback trail," "output it fullscreen."* More ideas in
-the [prompt cookbook](https://pantani.github.io/tdmcp/guide/prompt-cookbook).
+the [prompt cookbook](docs/guide/prompt-cookbook.md).
 
 > **Not connecting?** The two most common fixes: make sure the bridge is on
 > (`curl http://127.0.0.1:9980/api/info` returns JSON), and **restart your AI
 > client** after adding the server. Full
-> [troubleshooting](https://pantani.github.io/tdmcp/guide/troubleshooting).
+> [troubleshooting](docs/guide/troubleshooting.md).
 
 ## What you can do
 
@@ -154,8 +164,8 @@ Obsidian vault integrations — from one-line artist generators
 atomic node CRUD and inspection. Many systems arrive **already playable**, with
 a control panel you can tweak, preset, or map to a controller. See the full,
 always-current
-[tools reference](https://pantani.github.io/tdmcp/reference/tools) and the
-[recipe gallery](https://pantani.github.io/tdmcp/guide/recipes).
+[tools reference](docs/reference/tools.md) and the
+[recipe gallery](docs/guide/recipes.md).
 
 ## Security
 
@@ -165,13 +175,13 @@ privileged control surface for that machine. Code-bearing bridge routes are off
 by default and require both `TDMCP_BRIDGE_ALLOW_EXEC=1` and a non-empty
 `TDMCP_BRIDGE_TOKEN` in TouchDesigner's environment. Run it only on a trusted
 network and firewall the port to localhost on shared networks. Details:
-[Security](https://pantani.github.io/tdmcp/reference/architecture#security).
+[Security](docs/reference/architecture.md#security).
 
 ## Contributing & development
 
 Build with `npm install && npm run build`; run `npm test`, `npm run typecheck`,
 `npm run lint`. Work on the docs with `npm run docs:dev` (the
-[tools reference](https://pantani.github.io/tdmcp/reference/tools) is generated by
+[tools reference](docs/reference/tools.md) is generated by
 `scripts/gen-tool-docs.ts`). See [CONTRIBUTING.md](CONTRIBUTING.md),
 [CHANGELOG.md](CHANGELOG.md), and the [roadmap](docs/ROADMAP.md).
 

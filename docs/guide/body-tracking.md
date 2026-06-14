@@ -35,10 +35,10 @@ knees, ankles) joined by glowing lines — moving on its own. Then iterate:
 ## 2. Install the MediaPipe plugin (for a real performer)
 
 To track a real person you need the free, GPU-accelerated MediaPipe plugin
-(Mac + PC). tdmcp can fetch it for you — in a terminal:
+(Mac + PC). From a built clone of this fork, tdmcp can fetch it for you:
 
 ```bash
-npx --yes --package=@dpantani/tdmcp tdmcp install mediapipe-touchdesigner
+node dist/index.js install mediapipe-touchdesigner
 ```
 
 `tdmcp install <lib>` stages manifest-listed community libraries safely; here it grabs
