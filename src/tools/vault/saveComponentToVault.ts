@@ -1,9 +1,8 @@
 import { z } from "zod";
-import { friendlyTdError } from "../../td-client/types.js";
-import { buildPayloadScript, parsePythonReport } from "../pythonReport.js";
+import { friendlyTdError, isMissingEndpoint, type TdSaveToxReport } from "../../td-client/types.js";
 import { errorResult, jsonResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
-import { suggestTags } from "./autoTagLibraryAsset.js";
+import { captureTagInputFromComp, suggestTags } from "./autoTagLibraryAsset.js";
 import { captureThumbnail } from "./recipeThumbnail.js";
 import { requireVault } from "./shared.js";
 
@@ -37,76 +36,10 @@ export const saveComponentToVaultSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      "When true, inspect the COMP's child nodes via the bridge and union the auto_tag_library_asset suggestions into the note frontmatter's `tags`.",
+      "When true, inspect the COMP's child nodes through typed POST /api/serialize and union the auto_tag_library_asset suggestions into the note frontmatter's `tags`.",
     ),
 });
 type SaveComponentToVaultArgs = z.infer<typeof saveComponentToVaultSchema>;
-
-interface SaveComponentReport {
-  comp: string;
-  tox_path: string;
-  saved?: string;
-  size?: number | null;
-  comp_name?: string;
-  warnings: string[];
-  fatal?: string;
-}
-
-// Saves a COMP as a .tox file. Probes comp.name for the default component name,
-// checks isCOMP, and reports the saved path and byte size via os.path.getsize.
-const SAVE_COMP_SCRIPT = `
-import json, base64, traceback, os
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode("utf-8"))
-report = {"comp": _p["comp"], "tox_path": _p["tox_path"], "warnings": []}
-try:
-    _c = op(_p["comp"])
-    if _c is None:
-        report["fatal"] = "COMP not found: " + str(_p["comp"])
-    elif not _c.isCOMP:
-        report["fatal"] = str(_p["comp"]) + " is not a COMP, so it cannot be saved as a .tox."
-    else:
-        report["comp_name"] = _c.name
-        _saved = _c.save(_p["tox_path"], createFolders=True)
-        report["saved"] = str(_saved)
-        report["size"] = os.path.getsize(_p["tox_path"]) if os.path.isfile(_p["tox_path"]) else None
-except Exception:
-    report["fatal"] = traceback.format_exc().splitlines()[-1]
-print(json.dumps(report))
-`;
-
-export function buildSaveCompScript(payload: object): string {
-  return buildPayloadScript(SAVE_COMP_SCRIPT, payload);
-}
-
-// Lightweight child-node capture used for the optional auto_tag pass —
-// matches autoTagLibraryAsset's CAPTURE_SCRIPT shape so suggestTags can read it.
-const CAPTURE_CHILDREN_SCRIPT = `
-import json, base64, traceback
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode("utf-8"))
-report = {"comp": _p["comp"], "nodes": [], "connections": [], "warnings": []}
-try:
-    _root = op(_p["comp"])
-    if _root is None:
-        report["fatal"] = "Operator not found: " + _p["comp"]
-    elif not hasattr(_root, "children"):
-        report["fatal"] = _p["comp"] + " is not a COMP."
-    else:
-        _kids = list(_root.children)
-        _names = set(c.name for c in _kids)
-        for _c in _kids:
-            report["nodes"].append({"name": _c.name, "type": _c.OPType})
-            try:
-                for _ic in _c.inputConnectors:
-                    for _oc in _ic.connections:
-                        _src = _oc.owner
-                        if _src is not None and _src.name in _names:
-                            report["connections"].append({"from": _src.name, "to": _c.name})
-            except Exception:
-                pass
-except Exception:
-    report["fatal"] = traceback.format_exc().splitlines()[-1]
-print(json.dumps(report))
-`;
 
 export async function saveComponentToVaultImpl(ctx: ToolContext, args: SaveComponentToVaultArgs) {
   const v = requireVault(ctx);
@@ -134,15 +67,24 @@ export async function saveComponentToVaultImpl(ctx: ToolContext, args: SaveCompo
   // before the note write. captureThumbnail never throws, so a thumbnail failure
   // never fails the .tox save or the note write.
   try {
-    const script = buildSaveCompScript({
-      comp: args.comp_path,
-      tox_path: toxAbsPath,
-    });
-    const exec = await ctx.client.executePythonScript(script, true);
-    const report = parsePythonReport<SaveComponentReport>(exec.stdout);
+    let report: TdSaveToxReport;
+    try {
+      report = await ctx.client.saveTox(args.comp_path, toxAbsPath, true);
+    } catch (err) {
+      if (isMissingEndpoint(err)) {
+        return errorResult(
+          "save_component_to_vault requires the typed POST /api/projects/{path}/tox route; upgrade or reload the installed TouchDesigner bridge",
+        );
+      }
+      throw err;
+    }
 
     if (report.fatal) {
-      return errorResult(`Component save failed: ${report.fatal}`, report);
+      return errorResult(`Component save failed: ${report.fatal}`, {
+        comp: args.comp_path,
+        tox_path: toxAbsPath,
+        ...report,
+      });
     }
 
     // Keep the note name aligned with the .tox filename: prefer the caller's
@@ -176,13 +118,7 @@ export async function saveComponentToVaultImpl(ctx: ToolContext, args: SaveCompo
     let autoTagsApplied: string[] | undefined;
     if (args.auto_tag) {
       try {
-        const childScript = buildPayloadScript(CAPTURE_CHILDREN_SCRIPT, { comp: args.comp_path });
-        const childExec = await ctx.client.executePythonScript(childScript, true);
-        const childReport = parsePythonReport<{
-          nodes?: Array<{ name: string; type: string }>;
-          connections?: Array<{ from: string; to: string }>;
-          fatal?: string;
-        }>(childExec.stdout);
+        const childReport = await captureTagInputFromComp(ctx, args.comp_path);
         if (!childReport.fatal && childReport.nodes && childReport.nodes.length > 0) {
           const suggestion = suggestTags(
             { nodes: childReport.nodes, connections: childReport.connections ?? [] },
@@ -270,7 +206,7 @@ export const registerSaveComponentToVault: ToolRegistrar = (server, ctx) => {
     {
       title: "Package a COMP as a .tox in the vault",
       description:
-        "Save a live TouchDesigner COMP as a reusable .tox component file inside the Obsidian vault (at <folder>/<name>.tox) and write a companion markdown note with frontmatter, a description, and load instructions — completing the build→parameterize→script→package-to-library loop. The saved .tox can later be loaded back with manage_component (load action). Requires a configured TDMCP_VAULT_PATH. The target COMP must exist and be a COMP (not a non-COMP operator).",
+        "Save a live TouchDesigner COMP as a reusable .tox component file inside the Obsidian vault through typed POST /api/projects/{path}/tox, then write a companion markdown note with frontmatter, a description, and load instructions — completing the build→parameterize→script→package-to-library loop. The saved .tox can later be loaded back with manage_component (load action). Requires a configured TDMCP_VAULT_PATH. The target COMP must exist and be a COMP (not a non-COMP operator).",
       inputSchema: saveComponentToVaultSchema.shape,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },

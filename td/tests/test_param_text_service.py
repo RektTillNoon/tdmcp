@@ -99,6 +99,39 @@ class FakeNonDat:
         self.text = "should-not-be-read"
 
 
+class FakePulsePar(FakePar):
+    def __init__(self, name):
+        super().__init__(name)
+        self.pulsed = False
+
+    def pulse(self):
+        self.pulsed = True
+
+
+class FakeTextDat(FakeDat):
+    def __init__(self, path):
+        super().__init__(path, text="")
+        self.nodeX = 0
+        self.nodeY = 0
+        self.nodeWidth = 120
+        self.nodeHeight = 80
+        self.par = FakeParCollection(
+            [FakePar("file", ""), FakePar("syncfile", False), FakePulsePar("loadonstartpulse")]
+        )
+
+
+class FakeParent:
+    def __init__(self, path="/project1"):
+        self.path = path
+        self.children = []
+
+    def create(self, cls, name=None):
+        dat_name = name or "text1"
+        dat = FakeTextDat("%s/%s" % (self.path, dat_name))
+        self.children.append(dat)
+        return dat
+
+
 def _patch_op(node):
     return mock.patch.object(pme, "op", lambda path: node)
 
@@ -244,6 +277,69 @@ class DatTextTests(unittest.TestCase):
         with _patch_op(FakeNonDat("/project1/noise1")):
             with self.assertRaises(ValueError):
                 pme.put_dat_text("/project1/noise1", "x")
+
+
+class DatTextBindingTests(unittest.TestCase):
+    def tearDown(self):
+        if hasattr(pme.td, "textDAT"):
+            delattr(pme.td, "textDAT")
+
+    def test_create_bound_text_dat_sets_file_sync_pulses_and_places_node(self):
+        parent = FakeParent()
+        existing = FakeTextDat("/project1/existing")
+        existing.nodeX = 0
+        existing.nodeY = 0
+        parent.children.append(existing)
+        pme.td.textDAT = object
+
+        with _patch_op(parent):
+            report = pme.create_bound_text_dat(
+                "/project1", "lyrics", "/vault/lyrics.md", sync=True
+            )
+
+        dat = parent.children[-1]
+        self.assertEqual(report["path"], "/project1/lyrics")
+        self.assertEqual(dat.par.file.val, "/vault/lyrics.md")
+        self.assertEqual(dat.par.syncfile.val, True)
+        self.assertEqual(dat.par.loadonstartpulse.pulsed, True)
+        self.assertEqual(report["nodeX"], 0)
+        self.assertEqual(report["nodeY"], -200)
+        self.assertEqual(report["cell"], [0, 1])
+        self.assertEqual(report["occupied"], 1)
+        self.assertEqual(report["warnings"], [])
+
+    def test_create_bound_text_dat_warns_when_sync_and_load_are_unavailable(self):
+        class MinimalTextDat(FakeDat):
+            def __init__(self, path):
+                super().__init__(path, text="")
+                self.nodeX = 0
+                self.nodeY = 0
+                self.par = FakeParCollection([FakePar("file", "")])
+
+        class MinimalParent(FakeParent):
+            def create(self, cls, name=None):
+                dat = MinimalTextDat("%s/%s" % (self.path, name or "text1"))
+                self.children.append(dat)
+                return dat
+
+        parent = MinimalParent()
+        pme.td.textDAT = object
+
+        with _patch_op(parent):
+            report = pme.create_bound_text_dat(
+                "/project1", "lyrics", "/vault/lyrics.md", sync=True
+            )
+
+        self.assertFalse(report["synced"])
+        self.assertFalse(report["loaded"])
+        self.assertTrue(any("syncfile" in warning for warning in report["warnings"]))
+        self.assertTrue(any("loadonstartpulse" in warning for warning in report["warnings"]))
+
+    def test_create_bound_text_dat_missing_parent_raises(self):
+        pme.td.textDAT = object
+        with mock.patch.object(pme, "op", lambda path: None):
+            with self.assertRaises(LookupError):
+                pme.create_bound_text_dat("/missing", "lyrics", "/vault/lyrics.md")
 
 
 # --- read_param_modes_batch ----------------------------------------------------

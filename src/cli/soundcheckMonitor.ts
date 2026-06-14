@@ -238,7 +238,7 @@ export function evaluateWindow(
 }
 
 // ---------------------------------------------------------------------------
-// Bridge script: read one CHOP channel value + td.time.play for pause detection
+// Bridge script: read one CHOP channel value + root timeline play for pause detection
 // ---------------------------------------------------------------------------
 const CHOP_READ_SCRIPT = `
 import json, base64, traceback
@@ -256,7 +256,7 @@ try:
         except Exception as _e:
             report["error"] = "channel read: " + str(_e)
         try:
-            report["td_paused"] = not bool(_td.project.time.play)
+            report["td_paused"] = not bool(op("/").time.play)
         except Exception:
             pass
         try:

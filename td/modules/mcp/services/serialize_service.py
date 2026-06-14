@@ -99,7 +99,7 @@ def _par_mode(par):
     return str(raw).split(".")[-1].upper()
 
 
-def _read_params(node, entry, warnings):
+def _read_params(node, entry, warnings, include_defaults=False):
     try:
         pars = node.pars()
     except Exception:
@@ -111,6 +111,16 @@ def _read_params(node, entry, warnings):
             name = par.name
         except Exception:  # noqa: BLE001
             continue
+        try:
+            if getattr(par, "readOnly", False):
+                continue
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if not include_defaults and getattr(par, "isDefault", False):
+                continue
+        except Exception:  # noqa: BLE001
+            pass
         item = {"mode": _par_mode(par)}
         try:
             item["value"] = _jsonable(par.eval())
@@ -159,7 +169,7 @@ def _read_inputs(node, entry, names, warnings):
             )
 
 
-def serialize_network(path, max_nodes=200):
+def serialize_network(path, max_nodes=200, include_defaults=False):
     """Serialize one COMP's immediate children into a diffable network report."""
     report = {"root": path, "nodes": [], "warnings": []}
     try:
@@ -204,7 +214,7 @@ def serialize_network(path, max_nodes=200):
         _read_position(child, entry)
         _read_flags(child, entry)
         _read_cosmetic_attrs(child, entry)
-        _read_params(child, entry, report["warnings"])
+        _read_params(child, entry, report["warnings"], include_defaults=include_defaults)
         _read_inputs(child, entry, names, report["warnings"])
         report["nodes"].append(entry)
 

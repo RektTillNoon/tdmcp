@@ -101,25 +101,36 @@ All responses use the envelope `{ "ok": true, "data": … }` or
 | GET | `/api/nodes/{path}` | node detail (path is percent-encoded) |
 | PATCH | `/api/nodes/{path}` | update `{parameters}` |
 | DELETE | `/api/nodes/{path}` | delete node |
+| POST | `/api/nodes/{path}/duplicate` | copy a node/COMP `{name?,parent_path?}` |
+| POST | `/api/nodes/{path}/swap` | replace an operator type in place `{new_type,preserve_parameters?}` |
 | POST | `/api/exec` | run Python `{script,return_output?}` |
 | POST | `/api/nodes/{path}/method` | call `{method,args?,kwargs?}` |
 | GET | `/api/nodes/{path}/errors` | node errors |
 | GET | `/api/nodes/{path}/runtime` | per-operator runtime telemetry (`include_info_chop?=true`) |
+| GET | `/api/nodes/{path}/channels` | numeric CHOP channel values (`keys?`) |
+| POST | `/api/preset_morph` | build/store/recall/blend/list/delete preset-morph slots `{action,parent_path?,name?,target_path?,slot?,weights?}` |
+| GET | `/api/nodes/{path}/morph_pack` | read preset-morph slots/provenance from a container |
+| POST | `/api/nodes/{path}/morph_pack` | write/build preset-morph slots `{looks,merge?,target_path?,build_if_missing?}` |
 | GET | `/api/preview/{path}` | TOP as base64 PNG |
 | POST | `/api/batch` | `{operations:[…]}` (create/update/delete/connect) |
 | GET | `/api/network/{path}/errors` | recursive errors |
 | GET | `/api/network/{path}/topology` | nodes + connections |
 | GET | `/api/network/{path}/performance` | cook times |
+| POST | `/api/network/{path}/rebuild` | rebuild child operators from a serialize spec `{spec,clear_existing?}` |
+| POST | `/api/network/{path}/repair` | bounded cook-error repair plan/apply loop `{max_steps?,dry_run?}` |
 | GET | `/api/projects/{path}/analysis` | project cleanup analysis (`recursive?=true|false`) |
+| GET | `/api/projects/{path}/readme` | project/COMP README inventory report |
+| POST | `/api/projects/{path}/tox` | save a COMP as a `.tox` package `{tox_path,create_folders?}` |
 | POST | `/api/inspect_component` | inspect COMP storage/extensions `{path,include_storage?,include_extensions?}` |
 | POST | `/api/storage` | list/get/set/delete COMP storage `{path,action,key?,value?}` |
-| POST | `/api/serialize` | serialize a COMP's immediate children `{path,max_nodes?}` |
+| POST | `/api/serialize` | serialize a COMP's immediate children `{path,max_nodes?,include_defaults?}` |
+| POST | `/api/text_dat_binding` | create, place, and bind a Text DAT to a file `{parent_path,name?,file,sync?}` |
 | POST | `/api/connect` | connect `{source_path,target_path,source_output?,target_input?}` (index-aware) |
 | POST | `/api/disconnect` | disconnect `{to_path,from_path?,to_input?}` (by target, optionally by source/input) |
 | POST | `/api/layout` | set network-editor positions `{positions:{"/path":[nodeX,nodeY]}}` |
 | POST | `/api/layout/grid` | place one node in the first free sibling grid cell `{parent_path,node_path}` |
 | POST | `/api/transport` | timeline status/control `{action:"status"|"play"|"pause"|"seek"|"cue"|"rate",frame?,cueName?,rate?}` |
-| GET | `/api/system` | GPU, monitor, native perform-mode, and tdmcp advisory perform-mode snapshot (`include?=gpu,monitors,performMode`) |
+| GET | `/api/system` | GPU, monitor, native/advisory perform-mode, and project tempo snapshot (`include?=gpu,monitors,performMode,tempo`) |
 | POST | `/api/perform` | set perform mode `{enabled}` |
 | GET | `/api/nodes/{path}/params?modes=true` | parameter values **+ modes** (`keys?`, `non_default_only?`) |
 | PATCH | `/api/nodes/{path}/params/{param}/mode` | set a parameter's mode `{mode,expr?,value?}` (constant/expression/bind) |
@@ -133,7 +144,10 @@ parameter expression/bind writes and DAT text writes require both
 TouchDesigner's environment — see [Security](/reference/architecture#security).
 Non-code structured endpoints such as `/api/connect`, `/api/disconnect`,
 `/api/layout`, `/api/projects/{path}/analysis`, `/api/inspect_component`,
-`/api/storage`, `/api/serialize`, `/api/nodes/{path}/runtime`,
+`/api/projects/{path}/readme`, `/api/projects/{path}/tox`, `/api/storage`,
+`/api/serialize`, `/api/nodes/{path}/duplicate`, `/api/nodes/{path}/swap`,
+`/api/nodes/{path}/runtime`,
+`/api/nodes/{path}/channels`,
 `/api/transport`, `/api/system`, `/api/perform`, `/api/logs`,
 parameter-mode reads, constant parameter writes and DAT text reads remain
 available with execution disabled.

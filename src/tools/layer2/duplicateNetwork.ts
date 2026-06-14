@@ -1,8 +1,7 @@
 import { z } from "zod";
+import { isMissingEndpoint, missingTypedRouteError } from "../../td-client/types.js";
 import { guardTd, jsonResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
-
-const q = (value: string): string => JSON.stringify(value);
 
 export const duplicateNetworkSchema = z.object({
   source_path: z.string().describe("Path of the node/COMP to duplicate."),
@@ -14,22 +13,27 @@ export const duplicateNetworkSchema = z.object({
 });
 type DuplicateNetworkArgs = z.infer<typeof duplicateNetworkSchema>;
 
-export async function duplicateNetworkImpl(ctx: ToolContext, args: DuplicateNetworkArgs) {
-  const script = [
-    `src = op(${q(args.source_path)})`,
-    `if src is None: raise Exception('source not found: ' + ${q(args.source_path)})`,
-    args.parent_path ? `parent = op(${q(args.parent_path)})` : "parent = src.parent()",
-    "if parent is None: raise Exception('parent not found')",
-    args.name ? `new = parent.copy(src, name=${q(args.name)})` : "new = parent.copy(src)",
-    "result = new.path",
-  ].join("\n");
+async function duplicateThroughBridge(ctx: ToolContext, args: DuplicateNetworkArgs) {
+  try {
+    return await ctx.client.duplicateNode(args.source_path, args.name, args.parent_path);
+  } catch (err) {
+    if (isMissingEndpoint(err)) {
+      throw missingTypedRouteError("duplicate_network", "POST /api/nodes/{path}/duplicate", err);
+    }
+    throw err;
+  }
+}
 
+export async function duplicateNetworkImpl(ctx: ToolContext, args: DuplicateNetworkArgs) {
   return guardTd(
-    () => ctx.client.executePythonScript(script, true),
-    (res) =>
-      jsonResult(`Duplicated ${args.source_path} → ${res.result ?? "(see stdout)"}.`, {
+    () => duplicateThroughBridge(ctx, args),
+    (report) =>
+      jsonResult(`Duplicated ${args.source_path} → ${report.copy}.`, {
         source: args.source_path,
-        copy: res.result,
+        copy: report.copy,
+        parent: report.parent,
+        nodeX: report.nodeX,
+        nodeY: report.nodeY,
       }),
   );
 }
@@ -40,7 +44,7 @@ export const registerDuplicateNetwork: ToolRegistrar = (server, ctx) => {
     {
       title: "Duplicate a network",
       description:
-        "Copy a node or whole COMP (and all its contents) to a new node, placed in the source's parent or another parent_path. Returns the source path and the new copy's path. Use duplicate this way to clone a built network; use create_container instead when you just need a fresh empty COMP.",
+        "Copy a node or whole COMP (and all its contents) through typed POST /api/nodes/{path}/duplicate to a new node, placed in the source's parent or another parent_path with explicit deterministic network-editor coordinates. Returns the source path and the new copy's path. Use duplicate this way to clone a built network; use create_container instead when you just need a fresh empty COMP.",
       inputSchema: duplicateNetworkSchema.shape,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },

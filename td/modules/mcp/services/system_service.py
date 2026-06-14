@@ -1,14 +1,15 @@
-"""System info — first-class endpoint for `inspect_gpu_and_displays`.
+"""System info — first-class endpoint for host/project snapshots.
 
-Returns the combined ``{gpu, monitors, performMode, tdmcpPerformMode}``
-snapshot in a single round-trip so the Node-side tool collapses legacy exec
-reads into one REST call. Pure functions; reach TD globals via ``import td``
-INSIDE the function so the module imports cleanly off-TD (mirrors
+Returns selected ``{gpu, monitors, performMode, tdmcpPerformMode, tempo}``
+sections in a single round-trip so Node-side tools collapse legacy exec reads
+into one REST call. Pure functions; reach TD globals via ``import td`` INSIDE
+the function so the module imports cleanly off-TD (mirrors
 ``mcp/services/transport_service.py``).
 
-Best-effort by section: if `td.gpu`, `app.monitors`, or `project.performMode`
-isn't available on this TD build, that section degrades to ``{"error": "..."}``
-(monitors/gpu) or ``None`` (performMode) rather than failing the whole endpoint.
+Best-effort by section: if `td.gpu`, `app.monitors`, `project.performMode`, or
+root timeline tempo isn't available on this TD build, that section degrades to
+``{"error": "..."}`` (monitors/gpu) or ``None`` (performMode/tempo) rather than
+failing the whole endpoint.
 
 NOT gated by ``TDMCP_BRIDGE_ALLOW_EXEC`` — read-only inspection, must survive
 the hardened config the same way ``transport_service`` does.
@@ -83,6 +84,26 @@ def _read_tdmcp_perform_mode(td):
         return None
 
 
+def _read_tempo(td):
+    """Snapshot the project-global tempo from root time."""
+    try:
+        op_fn = getattr(td, "op", None)
+        if op_fn is None:
+            return None
+        root = op_fn("/")
+        if root is None:
+            return None
+        root_time = getattr(root, "time", None)
+        if root_time is None:
+            return None
+        tempo = getattr(root_time, "tempo", None)
+        if tempo is None:
+            return None
+        return float(tempo)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def set_perform_mode(enabled):
     """Toggle perform-mode advisory flag + best-effort native ui/project knobs.
 
@@ -141,10 +162,11 @@ def get_system_info(include=None):
     """Combined system snapshot for the inspect_gpu_and_displays tool.
 
     ``include`` — optional iterable of section names ("gpu", "monitors",
-    "performMode"); when omitted, all sections are returned. Unknown section
-    names are ignored (forward-compat with newer Node clients). The performMode
-    section includes both native ``project.performMode`` and the tdmcp advisory
-    root-store flag used to suppress nonessential preview captures.
+    "performMode", "tempo"); when omitted, the default host/readiness sections
+    are returned. Unknown section names are ignored (forward-compat with newer
+    Node clients). The performMode section includes both native
+    ``project.performMode`` and the tdmcp advisory root-store flag used to
+    suppress nonessential preview captures.
     """
     import td
 
@@ -157,4 +179,6 @@ def get_system_info(include=None):
     if "performMode" in want:
         out["performMode"] = _read_perform_mode(td)
         out["tdmcpPerformMode"] = _read_tdmcp_perform_mode(td)
+    if "tempo" in want:
+        out["tempo"] = _read_tempo(td)
     return out

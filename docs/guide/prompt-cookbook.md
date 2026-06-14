@@ -1088,9 +1088,10 @@ useful output is usually a verified routing report rather than a pretty preview.
 
 <video :src="withBase('/examples/inline-preview-snapshot.mp4')" autoplay loop muted playsinline style="width:100%;max-width:480px;border-radius:8px;display:block"></video>
 
-*`get_inline_preview` is the compact inspection pass for agents: one call returns
-a bounded thumbnail, resolution / pixel-format / cook stats, changed parameters
-and a parent error sweep without juggling separate preview and error tools.*
+*`get_inline_preview` is the compact inspection pass for agents: one tool call
+returns a bounded bridge thumbnail, resolution / cook stats, changed parameters
+and a parent error sweep without asking the model to juggle separate preview and
+error tools.*
 
 > *"Explain what this network is doing, step by step."*
 
@@ -1696,10 +1697,10 @@ fatal error.*
 
 <video :src="withBase('/examples/inline-preview-thumbnail.mp4')" autoplay loop muted playsinline style="width:100%;max-width:480px;border-radius:8px;display:block"></video>
 
-*`get_inline_preview` returns one structured payload: a bounded 256-px thumbnail,
-the TOP's resolution and pixel format, cook metadata, and post-cook errors — no
-juggling `get_preview` + `get_td_node_errors`. Build verification collapses into a
-single agent call that returns picture, specs and errors together.*
+*`get_inline_preview` returns one structured payload: a bounded bridge thumbnail,
+the TOP's resolution, cook metadata, and post-cook errors — no model-side
+juggling of `get_preview` + `get_td_node_errors`. Build verification collapses
+into a single agent call that returns picture, specs and errors together.*
 
 > *"Watch this analyze CHOP for five seconds and tell me its real min/max so I
 > know how to scale my visual."*

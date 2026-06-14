@@ -49,12 +49,8 @@ function jsonOf(result: { content: unknown[] }) {
   return JSON.parse(m[1]);
 }
 
-function mockExecOnce(report: Record<string, unknown>) {
-  server.use(
-    http.post(`${TD_BASE}/api/exec`, () =>
-      ok({ result: null, stdout: `${JSON.stringify(report)}\n` }),
-    ),
-  );
+function mockSaveTox(report: Record<string, unknown>) {
+  server.use(http.post(`${TD_BASE}/api/projects/:seg/tox`, () => ok(report)));
 }
 
 describe("exportLookToxImpl", () => {
@@ -70,11 +66,18 @@ describe("exportLookToxImpl", () => {
 
   it("writes a .md sidecar and reports the saved tox path on success", async () => {
     const vault = makeVault();
-    mockExecOnce({
+    let execCalled = false;
+    mockSaveTox({
       saved: vault.resolve("Looks/mylook.tox"),
       size: 12345,
       comp_name: "myLook",
     });
+    server.use(
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execCalled = true;
+        return HttpResponse.error();
+      }),
+    );
     const result = await exportLookToxImpl(makeCtx(vault), {
       source_path: "/project1/myLook",
       folder: "Looks",
@@ -90,6 +93,7 @@ describe("exportLookToxImpl", () => {
     expect(note.data.type).toBe("look");
     expect(note.data.tags).toContain("look");
     expect(note.data.tags).toContain("dark");
+    expect(execCalled).toBe(false);
   });
 
   it("returns errorResult when the vault path escapes the root", async () => {
@@ -107,7 +111,7 @@ describe("exportLookToxImpl", () => {
 
   it("surfaces a python fatal as a friendly error", async () => {
     const vault = makeVault();
-    mockExecOnce({ fatal: "COMP not found: /nope" });
+    mockSaveTox({ fatal: "COMP not found: /nope" });
     const result = await exportLookToxImpl(makeCtx(vault), {
       source_path: "/nope",
       folder: "Looks",
@@ -119,7 +123,7 @@ describe("exportLookToxImpl", () => {
 
   it("writes license + license_tier into the look's note frontmatter", async () => {
     const vault = makeVault();
-    mockExecOnce({
+    mockSaveTox({
       saved: vault.resolve("Looks/mylook.tox"),
       size: 500,
       comp_name: "myLook",
@@ -143,7 +147,7 @@ describe("exportLookToxImpl", () => {
 
   it("omits license fields entirely when not provided (back-compat)", async () => {
     const vault = makeVault();
-    mockExecOnce({
+    mockSaveTox({
       saved: vault.resolve("Looks/mylook.tox"),
       size: 400,
       comp_name: "myLook",

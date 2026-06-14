@@ -12,6 +12,7 @@ import {
   type CreateNodeInput,
   CreateNodeInputSchema,
   CustomParamsSchema,
+  DatTextBindingSchema,
   DatTextSchema,
   DatTextWriteSchema,
   DeleteResultSchema,
@@ -22,17 +23,27 @@ import {
   LayoutPositionsSchema,
   LayoutResultSchema,
   MethodResultSchema,
+  MorphPackReadReportSchema,
+  MorphPackWriteReportSchema,
+  NetworkRebuildReportSchema,
+  NetworkRepairReportSchema,
+  NodeChannelsSchema,
   NodeDetailSchema,
+  NodeDuplicateResultSchema,
   NodeErrorsSchema,
   NodeListSchema,
   NodeRefSchema,
   NodeRuntimeSchema,
+  NodeSwapResultSchema,
   ParamModesBatchSchema,
   ParamModesSchema,
   PerformanceSchema,
   PerformModeStateSchema,
+  PresetMorphReportSchema,
   PreviewSchema,
   ProjectAnalysisSchema,
+  ReadmeReportSchema,
+  SaveToxReportSchema,
   SerializedNetworkSchema,
   SetParamModeResultSchema,
   SystemInfoSchema,
@@ -41,11 +52,22 @@ import {
   type TdComponentStorage,
   type TdComponentStorageAction,
   type TdCustomParams,
+  type TdDatTextBinding,
   type TdGridPlacementResult,
   type TdLayoutPositions,
+  type TdMorphPackReadReport,
+  type TdMorphPackWriteReport,
+  type TdNetworkRebuildReport,
+  type TdNetworkRepairReport,
+  type TdNodeChannels,
+  type TdNodeDuplicateResult,
   type TdNodeRuntime,
+  type TdNodeSwapResult,
   type TdPerformModeState,
+  type TdPresetMorphReport,
   type TdProjectAnalysis,
+  type TdReadmeReport,
+  type TdSaveToxReport,
   type TdSerializedNetwork,
   type TdSystemInfo,
   TopologySchema,
@@ -267,6 +289,30 @@ export class TouchDesignerClient {
     return this.request("PATCH", `/api/nodes/${segment(path)}`, NodeDetailSchema, { parameters });
   }
 
+  swapOperator(
+    path: string,
+    newType: string,
+    preserveParameters = true,
+  ): Promise<TdNodeSwapResult> {
+    return this.request("POST", `/api/nodes/${segment(path)}/swap`, NodeSwapResultSchema, {
+      new_type: newType,
+      preserve_parameters: preserveParameters,
+    });
+  }
+
+  duplicateNode(
+    sourcePath: string,
+    name?: string,
+    parentPath?: string,
+  ): Promise<TdNodeDuplicateResult> {
+    return this.request(
+      "POST",
+      `/api/nodes/${segment(sourcePath)}/duplicate`,
+      NodeDuplicateResultSchema,
+      { name: name ?? null, parent_path: parentPath ?? null },
+    );
+  }
+
   executePythonScript(script: string, returnOutput = true) {
     return this.request("POST", "/api/exec", ExecResultSchema, {
       script,
@@ -304,6 +350,16 @@ export class TouchDesignerClient {
     );
   }
 
+  getNodeChannels(path: string, keys?: string[]): Promise<TdNodeChannels> {
+    return this.request(
+      "GET",
+      `/api/nodes/${segment(path)}/channels`,
+      NodeChannelsSchema,
+      undefined,
+      { keys: keys?.join(",") },
+    );
+  }
+
   // --- Custom-parameter readout (survives ALLOW_EXEC=0) ---
   // Powers serialize_network + inspect_component without a defensive exec walk.
   getCustomParams(path: string): Promise<TdCustomParams> {
@@ -324,11 +380,101 @@ export class TouchDesignerClient {
   }
 
   // --- Network serialization (survives ALLOW_EXEC=0) ---
-  serializeNetwork(path: string, maxNodes = 200): Promise<TdSerializedNetwork> {
+  serializeNetwork(
+    path: string,
+    maxNodes = 200,
+    options: { includeDefaults?: boolean } = {},
+  ): Promise<TdSerializedNetwork> {
     return this.request("POST", "/api/serialize", SerializedNetworkSchema, {
       path,
       max_nodes: maxNodes,
+      include_defaults: options.includeDefaults || undefined,
     });
+  }
+
+  // --- Network rebuild (survives ALLOW_EXEC=0) ---
+  rebuildNetwork(
+    parentPath: string,
+    spec: unknown,
+    clearExisting = false,
+  ): Promise<TdNetworkRebuildReport> {
+    return this.request(
+      "POST",
+      `/api/network/${segment(parentPath)}/rebuild`,
+      NetworkRebuildReportSchema,
+      { spec, clear_existing: clearExisting },
+    );
+  }
+
+  repairNetwork(parentPath: string, maxSteps = 3, dryRun = true): Promise<TdNetworkRepairReport> {
+    return this.request(
+      "POST",
+      `/api/network/${segment(parentPath)}/repair`,
+      NetworkRepairReportSchema,
+      { max_steps: maxSteps, dry_run: dryRun },
+    );
+  }
+
+  managePresetMorph(input: {
+    action: "build" | "store" | "recall" | "set_weights" | "list" | "delete";
+    parentPath?: string;
+    name?: string;
+    targetPath?: string;
+    include?: string[];
+    slot?: string;
+    weights?: Record<string, number>;
+    morphSeconds?: number;
+    quantize?: "off" | "beat" | "bar";
+    interpolation?: "linear" | "cosine" | "cubic";
+  }): Promise<TdPresetMorphReport> {
+    return this.request("POST", "/api/preset_morph", PresetMorphReportSchema, {
+      action: input.action,
+      parent_path: input.parentPath ?? "/project1",
+      name: input.name ?? "preset_morph",
+      target_path: input.targetPath ?? null,
+      include: input.include ?? null,
+      slot: input.slot ?? null,
+      weights: input.weights ?? null,
+      morph_seconds: input.morphSeconds ?? 0,
+      quantize: input.quantize ?? "off",
+      interpolation: input.interpolation ?? "linear",
+    });
+  }
+
+  readMorphPack(containerPath: string): Promise<TdMorphPackReadReport> {
+    return this.request(
+      "GET",
+      `/api/nodes/${segment(containerPath)}/morph_pack`,
+      MorphPackReadReportSchema,
+    );
+  }
+
+  writeMorphPack(
+    containerPath: string,
+    input: {
+      looks: unknown[];
+      merge?: "replace" | "union";
+      targetPath?: string;
+      buildIfMissing?: boolean;
+      parentPath?: string;
+      name?: string;
+      interpolation?: string;
+    },
+  ): Promise<TdMorphPackWriteReport> {
+    return this.request(
+      "POST",
+      `/api/nodes/${segment(containerPath)}/morph_pack`,
+      MorphPackWriteReportSchema,
+      {
+        looks: input.looks,
+        merge: input.merge ?? "replace",
+        target_path: input.targetPath ?? null,
+        build_if_missing: input.buildIfMissing ?? false,
+        parent_path: input.parentPath ?? null,
+        name: input.name ?? null,
+        interpolation: input.interpolation ?? "linear",
+      },
+    );
   }
 
   // --- COMP storage CRUD (survives ALLOW_EXEC=0) ---
@@ -503,6 +649,20 @@ export class TouchDesignerClient {
     return this.request("PUT", `/api/nodes/${segment(path)}/text`, DatTextWriteSchema, { text });
   }
 
+  createBoundTextDat(
+    parentPath: string,
+    name: string | undefined,
+    file: string,
+    sync = true,
+  ): Promise<TdDatTextBinding> {
+    return this.request("POST", "/api/text_dat_binding", DatTextBindingSchema, {
+      parent_path: parentPath,
+      name: name ?? null,
+      file,
+      sync,
+    });
+  }
+
   // --- Timeline transport (survives ALLOW_EXEC=0) ---
   controlTimelineTransport(payload: {
     action: "status" | "play" | "pause" | "seek" | "cue" | "rate";
@@ -513,8 +673,10 @@ export class TouchDesignerClient {
     return this.request("POST", "/api/transport", TransportStateSchema, payload);
   }
 
-  // --- System info (GPU + monitors + native/advisory perform mode) — survives ALLOW_EXEC=0 ---
-  getSystemInfo(include?: Array<"gpu" | "monitors" | "performMode">): Promise<TdSystemInfo> {
+  // --- System info (GPU + monitors + perform mode + tempo) — survives ALLOW_EXEC=0 ---
+  getSystemInfo(
+    include?: Array<"gpu" | "monitors" | "performMode" | "tempo">,
+  ): Promise<TdSystemInfo> {
     return this.request("GET", "/api/system", SystemInfoSchema, undefined, {
       include: include?.length ? include.join(",") : undefined,
     });
@@ -534,6 +696,17 @@ export class TouchDesignerClient {
       undefined,
       { recursive: recursive ? "true" : "false" },
     );
+  }
+
+  getReadmeReport(path: string): Promise<TdReadmeReport> {
+    return this.request("GET", `/api/projects/${segment(path)}/readme`, ReadmeReportSchema);
+  }
+
+  saveTox(path: string, toxPath: string, createFolders = true): Promise<TdSaveToxReport> {
+    return this.request("POST", `/api/projects/${segment(path)}/tox`, SaveToxReportSchema, {
+      tox_path: toxPath,
+      create_folders: createFolders,
+    });
   }
 
   // --- Structured bridge logs (Error DAT reader) ---

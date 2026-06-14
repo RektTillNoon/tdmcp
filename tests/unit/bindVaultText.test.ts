@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { TouchDesignerClient } from "../../src/td-client/touchDesignerClient.js";
 import type { ToolContext } from "../../src/tools/types.js";
@@ -70,20 +71,87 @@ describe("bindVaultTextImpl", () => {
     });
   });
 
-  it("creates a Text DAT bound to the resolved note and reports the sync state", async () => {
+  it("creates a bound Text DAT through the typed bridge route without using exec", async () => {
     await withVault(async (vault) => {
       vault.write("lyrics.md", "la la la");
+      let body: unknown;
+      let execHits = 0;
+      server.use(
+        http.post(`${TD_BASE}/api/text_dat_binding`, async ({ request }) => {
+          body = await request.json();
+          return HttpResponse.json({
+            ok: true,
+            data: {
+              path: "/project1/lyrics",
+              parent: "/project1",
+              file: vault.resolve("lyrics.md"),
+              synced: true,
+              loaded: true,
+              nodeX: 0,
+              nodeY: -200,
+              cell: [0, 1],
+              occupied: 1,
+              warnings: [],
+            },
+          });
+        }),
+        http.post(`${TD_BASE}/api/exec`, () => {
+          execHits++;
+          return HttpResponse.json({ ok: true, data: { stdout: "" } });
+        }),
+      );
+
       const result = await bindVaultTextImpl(ctxWith(vault), {
         note: "lyrics",
         parent_path: "/project1",
         sync: true,
       });
+
       expect(result.isError).toBeFalsy();
-      const data = jsonOf<{ dat: string; note: string; synced: boolean }>(result);
+      expect(execHits).toBe(0);
+      expect(body).toEqual({
+        parent_path: "/project1",
+        name: "lyrics",
+        file: vault.resolve("lyrics.md"),
+        sync: true,
+      });
+      const data = jsonOf<{
+        dat: string;
+        note: string;
+        synced: boolean;
+        loaded: boolean;
+        warnings: string[];
+      }>(result);
       expect(data.note).toBe("lyrics.md");
       expect(data.synced).toBe(true);
-      expect(data.dat).toMatch(/textdat1$|\/lyrics$/);
+      expect(data.loaded).toBe(true);
+      expect(data.warnings).toEqual([]);
+      expect(data.dat).toBe("/project1/lyrics");
       expect(textOf(result)).toContain("lyrics.md");
+    });
+  });
+
+  it("reports a stale bridge when the typed binding route is missing and never falls back to exec", async () => {
+    await withVault(async (vault) => {
+      vault.write("lyrics.md", "la la la");
+      let execHits = 0;
+      server.use(
+        http.post(`${TD_BASE}/api/exec`, () => {
+          execHits++;
+          return HttpResponse.json({ ok: true, data: { stdout: "" } });
+        }),
+      );
+
+      const result = await bindVaultTextImpl(ctxWith(vault), {
+        note: "lyrics",
+        parent_path: "/project1",
+        sync: true,
+      });
+
+      expect(result.isError).toBe(true);
+      expect(execHits).toBe(0);
+      expect(textOf(result)).toContain("POST /api/text_dat_binding");
+      expect(textOf(result)).toContain("upgrade or reload");
     });
   });
 });

@@ -53,10 +53,8 @@ function tmp(): string {
   return mkdtempSync(join(tmpdir(), "tdmcp-library-"));
 }
 
-function decodePayload(script: string): Record<string, unknown> {
-  const b64 = /b64decode\("([^"]+)"\)/.exec(script)?.[1];
-  if (!b64) throw new Error("No b64decode payload found");
-  return JSON.parse(Buffer.from(b64, "base64").toString("utf8")) as Record<string, unknown>;
+function resultText(result: { content?: Array<{ type: string; text?: string }> }): string {
+  return result.content?.find((item) => item.type === "text")?.text ?? "";
 }
 
 describe("library and packaging tools", () => {
@@ -134,14 +132,16 @@ describe("library and packaging tools", () => {
 
   it("sanitizes explicit portable tox names before resolving the output path", async () => {
     const dir = tmp();
-    let capturedScript = "";
+    let capturedCompPath = "";
+    let capturedToxPath = "";
     try {
       const ctx = {
         ...makeCtx(),
         client: {
-          executePythonScript: async (script: string) => {
-            capturedScript = script;
-            return { stdout: JSON.stringify({ saved: "/ignored/widget.tox", size: 1 }) };
+          saveTox: async (path: string, toxPath: string) => {
+            capturedCompPath = path;
+            capturedToxPath = toxPath;
+            return { saved: toxPath, size: 1, warnings: [] };
           },
         },
       } as unknown as ToolContext;
@@ -155,10 +155,9 @@ describe("library and packaging tools", () => {
       });
 
       expect(result.isError).toBeFalsy();
-      const payload = decodePayload(capturedScript);
-      const toxPath = String(payload.tox_path);
-      expect(dirname(toxPath)).toBe(resolve(dir));
-      expect(basename(toxPath)).toBe(".._shared_widget.tox");
+      expect(capturedCompPath).toBe("/project1/widget");
+      expect(dirname(capturedToxPath)).toBe(resolve(dir));
+      expect(basename(capturedToxPath)).toBe(".._shared_widget.tox");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -166,48 +165,53 @@ describe("library and packaging tools", () => {
 
   it("writes an automatic component README into portable tox packages", async () => {
     const dir = tmp();
-    const scripts: string[] = [];
+    let savePath = "";
+    let readmePath = "";
+    let execCalled = false;
     try {
       const ctx = {
         ...makeCtx(),
         client: {
-          executePythonScript: async (script: string) => {
-            scripts.push(script);
-            if (scripts.length === 1) {
-              return { stdout: JSON.stringify({ saved: join(dir, "widget.tox"), size: 1 }) };
-            }
+          executePythonScript: async () => {
+            execCalled = true;
+            throw new Error("make_portable_tox should use the typed .tox endpoint");
+          },
+          saveTox: async (_path: string, toxPath: string) => {
+            savePath = toxPath;
+            return { saved: toxPath, size: 1, warnings: [] };
+          },
+          getReadmeReport: async (path: string) => {
+            readmePath = path;
             return {
-              stdout: JSON.stringify({
-                title_default: "widget",
-                node_count: 2,
-                nodes: [
-                  {
-                    path: "/project1/widget/in1",
-                    name: "in1",
-                    type: "inTOP",
-                    family: "TOP",
-                  },
-                  {
-                    path: "/project1/widget/out1",
-                    name: "out1",
-                    type: "outTOP",
-                    family: "TOP",
-                  },
-                ],
-                custom_params: [
-                  {
-                    comp: "widget",
-                    name: "Speed",
-                    label: "Speed",
-                    value: "0.5",
-                    style: "Float",
-                  },
-                ],
-                io: { inputs: ["in1"], outputs: ["out1"] },
-                file_deps: [],
-                output_top: "/project1/widget/out1",
-                warnings: [],
-              }),
+              title_default: "widget",
+              node_count: 2,
+              nodes: [
+                {
+                  path: "/project1/widget/in1",
+                  name: "in1",
+                  type: "inTOP",
+                  family: "TOP",
+                },
+                {
+                  path: "/project1/widget/out1",
+                  name: "out1",
+                  type: "outTOP",
+                  family: "TOP",
+                },
+              ],
+              custom_params: [
+                {
+                  comp: "widget",
+                  name: "Speed",
+                  label: "Speed",
+                  value: "0.5",
+                  style: "Float",
+                },
+              ],
+              io: { inputs: ["in1"], outputs: ["out1"] },
+              file_deps: [],
+              output_top: "/project1/widget/out1",
+              warnings: [],
             };
           },
         },
@@ -222,7 +226,9 @@ describe("library and packaging tools", () => {
       });
 
       expect(result.isError).toBeFalsy();
-      expect(scripts).toHaveLength(2);
+      expect(execCalled).toBe(false);
+      expect(savePath).toBe(join(dir, "widget.tox"));
+      expect(readmePath).toBe("/project1/widget");
       const readme = readFileSync(join(dir, "README.md"), "utf8");
       expect(readme).toContain("# widget");
       expect(readme).toContain("## Custom parameters");
@@ -234,6 +240,34 @@ describe("library and packaging tools", () => {
         docs: string[];
       };
       expect(manifest.docs).toContain("README.md");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports a stale bridge when the typed tox save route is missing", async () => {
+    const dir = tmp();
+    let execCalled = false;
+    try {
+      server.use(
+        http.post(`${TD_BASE}/api/exec`, () => {
+          execCalled = true;
+          return HttpResponse.error();
+        }),
+      );
+
+      const result = await makePortableToxImpl(makeCtx(), {
+        comp_path: "/project1/widget",
+        out_dir: dir,
+        name: "widget",
+        docs: [],
+        include_readme: false,
+      });
+
+      expect(result.isError).toBe(true);
+      expect(resultText(result)).toContain("POST /api/projects/{path}/tox");
+      expect(resultText(result)).toContain("upgrade or reload");
+      expect(execCalled).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

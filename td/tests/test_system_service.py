@@ -169,6 +169,17 @@ class SystemInfoTests(unittest.TestCase):
         self.assertEqual(out["performMode"], True)
         self.assertEqual(out["tdmcpPerformMode"], False)
 
+    def test_tempo_include_reads_root_time_tempo(self):
+        root = _FakeRoot(initial=False, tempo=127.5)
+        with _TdPatch(op=lambda _p: root):
+            out = ss.get_system_info(include=["tempo"])
+        self.assertEqual(out["tempo"], 127.5)
+
+    def test_tempo_missing_returns_none(self):
+        with _TdPatch():
+            out = ss.get_system_info(include=["tempo"])
+        self.assertIsNone(out["tempo"])
+
     def test_one_section_failing_does_not_kill_others(self):
         # td.app.monitors raises -> monitors error sentinel; gpu still returns.
         class _ExplodingApp:
@@ -185,9 +196,16 @@ class SystemInfoTests(unittest.TestCase):
         self.assertEqual(out["performMode"], False)
 
 
+class _FakeTime:
+    def __init__(self, tempo):
+        self.tempo = tempo
+
+
 class _FakeRoot:
-    def __init__(self, initial=False):
+    def __init__(self, initial=False, tempo=None):
         self._store = {"tdmcp_perform_mode": initial} if initial is not None else {}
+        if tempo is not None:
+            self.time = _FakeTime(tempo)
 
     def fetch(self, key, default):
         return self._store.get(key, default)

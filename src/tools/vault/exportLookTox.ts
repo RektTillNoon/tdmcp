@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { friendlyTdError } from "../../td-client/types.js";
-import { buildPayloadScript, parsePythonReport } from "../pythonReport.js";
+import { friendlyTdError, isMissingEndpoint, type TdSaveToxReport } from "../../td-client/types.js";
 import { errorResult, jsonResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
 import { requireVault } from "./shared.js";
@@ -36,33 +35,6 @@ export const exportLookToxSchema = z.object({
 });
 export type ExportLookToxArgs = z.infer<typeof exportLookToxSchema>;
 
-interface SaveToxReport {
-  saved?: string;
-  size?: number | null;
-  comp_name?: string;
-  fatal?: string;
-}
-
-const SAVE_LOOK_SCRIPT = `
-import json, base64, traceback, os
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode("utf-8"))
-report = {"warnings": []}
-try:
-    _c = op(_p["source_path"])
-    if _c is None:
-        report["fatal"] = "COMP not found: " + _p["source_path"]
-    elif not _c.isCOMP:
-        report["fatal"] = _p["source_path"] + " is not a COMP (only COMPs can be saved as .tox)."
-    else:
-        report["comp_name"] = _c.name
-        _saved = _c.save(_p["tox_path"], createFolders=True)
-        report["saved"] = str(_saved)
-        report["size"] = os.path.getsize(_p["tox_path"]) if os.path.isfile(_p["tox_path"]) else None
-except Exception:
-    report["fatal"] = traceback.format_exc().splitlines()[-1]
-print(json.dumps(report))
-`;
-
 function slugify(name: string): string {
   const slug = name
     .trim()
@@ -91,14 +63,17 @@ export async function exportLookToxImpl(ctx: ToolContext, args: ExportLookToxArg
   }
 
   try {
-    const exec = await ctx.client.executePythonScript(
-      buildPayloadScript(SAVE_LOOK_SCRIPT, {
-        source_path: args.source_path,
-        tox_path: toxAbs,
-      }),
-      true,
-    );
-    const report = parsePythonReport<SaveToxReport>(exec.stdout);
+    let report: TdSaveToxReport;
+    try {
+      report = await ctx.client.saveTox(args.source_path, toxAbs, true);
+    } catch (err) {
+      if (isMissingEndpoint(err)) {
+        return errorResult(
+          "export_look_tox requires the typed POST /api/projects/{path}/tox route; upgrade or reload the installed TouchDesigner bridge",
+        );
+      }
+      throw err;
+    }
     if (report.fatal) {
       return errorResult(`Could not save look .tox: ${report.fatal}`, {
         source_path: args.source_path,
@@ -150,7 +125,7 @@ export const registerExportLookTox: ToolRegistrar = (server, ctx) => {
     {
       title: "Export a look as a portable .tox into the vault",
       description:
-        "Save a COMP as a `.tox` inside `<vault>/<folder>/<slug>.tox` and write a sibling Markdown note (id/type=look + name + tags + assets + created + source_path). Defaults `folder` to `Looks`. The artist-publishing primitive for portable looks; integrates with `browse_vault_library` and `tag_and_search_library` via the note frontmatter. Requires TDMCP_VAULT_PATH and a running TouchDesigner bridge.",
+        "Save a COMP as a `.tox` inside `<vault>/<folder>/<slug>.tox` through typed POST /api/projects/{path}/tox and write a sibling Markdown note (id/type=look + name + tags + assets + created + source_path). Defaults `folder` to `Looks`. The artist-publishing primitive for portable looks; integrates with `browse_vault_library` and `tag_and_search_library` via the note frontmatter. Requires TDMCP_VAULT_PATH and a running TouchDesigner bridge.",
       inputSchema: exportLookToxSchema.shape,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },

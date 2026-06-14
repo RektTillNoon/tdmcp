@@ -2,10 +2,10 @@ import { z } from "zod";
 import { recipeToMarkdown } from "../../recipes/markdown.js";
 import { RecipeSchema } from "../../recipes/schema.js";
 import { friendlyTdError } from "../../td-client/types.js";
-import { buildPayloadScript, parsePythonReport } from "../pythonReport.js";
 import { errorResult, jsonResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
 import { suggestTags } from "./autoTagLibraryAsset.js";
+import { captureRecipeNetwork } from "./recipeCapture.js";
 import {
   captureThumbnail,
   injectAfterFrontmatter,
@@ -62,81 +62,6 @@ export const saveRecipeToVaultSchema = z.object({
 });
 type SaveRecipeToVaultArgs = z.infer<typeof saveRecipeToVaultSchema>;
 
-interface CaptureReport {
-  comp: string;
-  nodes: Array<{ name: string; type: string; parameters: Record<string, unknown> }>;
-  connections: Array<{ from: string; to: string; from_output: number; to_input: number }>;
-  python_code: Record<string, string>;
-  warnings: string[];
-  fatal?: string;
-}
-
-// Captures the direct children of a COMP as a recipe: node name+type, the
-// non-default constant parameters, text-DAT bodies (round-tripped via python_code),
-// and the wiring — including converter ops (choptoTOP, …) that read their source
-// from a parameter rather than a wire.
-const CAPTURE_SCRIPT = `
-import json, base64, re, traceback
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode("utf-8"))
-report = {"comp": _p["comp"], "nodes": [], "connections": [], "python_code": {}, "warnings": []}
-try:
-    _root = op(_p["comp"])
-    if _root is None:
-        report["fatal"] = "Operator not found: " + _p["comp"]
-    elif not hasattr(_root, "children"):
-        report["fatal"] = _p["comp"] + " is not a COMP (no children to capture)."
-    else:
-        _kids = list(_root.children)
-        _names = set(c.name for c in _kids)
-        for _c in _kids:
-            _node = {"name": _c.name, "type": _c.OPType, "parameters": {}}
-            try:
-                for _pr in _c.pars():
-                    try:
-                        if _pr.readOnly or _pr.isDefault:
-                            continue
-                        if _pr.mode.name != "CONSTANT":
-                            continue
-                        _v = _pr.eval()
-                        if isinstance(_v, (bool, int, float, str)):
-                            _node["parameters"][_pr.name] = _v
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-            try:
-                if hasattr(_c, "text") and isinstance(_c.text, str) and _c.text.strip():
-                    report["python_code"][_c.name] = _c.text
-            except Exception:
-                pass
-            try:
-                _m = re.match(r"^(chop|dat|top|sop)to", _c.OPType or "")
-                if _m:
-                    _sp = _m.group(1)
-                    _spar = getattr(_c.par, _sp, None)
-                    if _spar is not None:
-                        _srcop = _c.op(_spar.eval())
-                        if _srcop is not None and _srcop.name in _names:
-                            report["connections"].append({"from": _srcop.name, "to": _c.name, "from_output": 0, "to_input": 0})
-                            _node["parameters"].pop(_sp, None)
-            except Exception:
-                pass
-            report["nodes"].append(_node)
-            try:
-                for _ic in _c.inputConnectors:
-                    for _oc in _ic.connections:
-                        _src = _oc.owner
-                        if _src is not None and _src.name in _names:
-                            report["connections"].append({"from": _src.name, "to": _c.name, "from_output": _oc.index, "to_input": _ic.index})
-            except Exception:
-                pass
-        if not _kids:
-            report["warnings"].append("No child operators under " + _p["comp"])
-except Exception:
-    report["fatal"] = traceback.format_exc().splitlines()[-1]
-print(json.dumps(report))
-`;
-
 function slug(id: string): string {
   return (
     id
@@ -162,9 +87,12 @@ export async function saveRecipeToVaultImpl(ctx: ToolContext, args: SaveRecipeTo
   // AFTER the report parse, and guardTd's onOk mapper is synchronous. captureThumbnail
   // itself never throws, so a thumbnail failure never fails the note save.
   try {
-    const script = buildPayloadScript(CAPTURE_SCRIPT, { comp: args.comp_path });
-    const exec = await ctx.client.executePythonScript(script, true);
-    const report = parsePythonReport<CaptureReport>(exec.stdout);
+    const report = await captureRecipeNetwork(ctx, {
+      rootPath: args.comp_path,
+      includeNestedGeometry: false,
+      includeDefaults: false,
+      includeDatText: true,
+    });
 
     if (report.fatal) return errorResult(`Capture failed: ${report.fatal}`);
     if (report.nodes.length === 0) {
@@ -248,7 +176,7 @@ export const registerSaveRecipeToVault: ToolRegistrar = (server, ctx) => {
     {
       title: "Save network as a vault recipe",
       description:
-        "Capture an existing COMP's network (child nodes, non-default parameters, wiring, and text/script DAT bodies) by reading TD, then WRITE it as a reusable recipe note in the Obsidian vault at Recipes/<id>.md; list_recipes/apply_recipe then see it alongside the built-in recipes. Use this to turn a patch you already built into a template — to instantiate a template instead, use apply_recipe. Refuses to overwrite an existing note unless overwrite:true. Returns the note path, recipe id, and node/connection counts. Requires a configured TDMCP_VAULT_PATH.",
+        "Capture an existing COMP's network through typed bridge reads (child nodes, non-default constant parameters, wiring, and text/script DAT bodies), then WRITE it as a reusable recipe note in the Obsidian vault at Recipes/<id>.md; list_recipes/apply_recipe then see it alongside the built-in recipes. Use this to turn a patch you already built into a template — to instantiate a template instead, use apply_recipe. Refuses to overwrite an existing note unless overwrite:true. Returns the note path, recipe id, and node/connection counts. Requires a configured TDMCP_VAULT_PATH.",
       inputSchema: saveRecipeToVaultSchema.shape,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },

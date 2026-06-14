@@ -21,13 +21,9 @@ import {
   type ZipEntryInfo,
 } from "../../packages/archive.js";
 import { type Recipe, RecipeSchema } from "../../recipes/schema.js";
-import { friendlyTdError } from "../../td-client/types.js";
+import { friendlyTdError, isMissingEndpoint, type TdSaveToxReport } from "../../td-client/types.js";
 import { getVersion } from "../../utils/version.js";
-import {
-  buildGenerateReadmeScript,
-  buildReadme,
-  type ReadmeReport,
-} from "../layer3/generateReadme.js";
+import { buildReadme, type ReadmeReport } from "../layer3/generateReadme.js";
 import { buildPayloadScript, parsePythonReport } from "../pythonReport.js";
 import { errorResult, guardTd, jsonResult, structuredResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
@@ -305,31 +301,6 @@ export const makePortableToxSchema = z.object({
 });
 type MakePortableToxArgs = z.input<typeof makePortableToxSchema>;
 
-interface SaveToxReport {
-  saved?: string;
-  size?: number | null;
-  fatal?: string;
-}
-
-const SAVE_TOX_SCRIPT = `
-import json, base64, os, traceback
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode("utf-8"))
-report = {}
-try:
-    _c = op(_p["comp_path"])
-    if _c is None:
-        report["fatal"] = "COMP not found: " + _p["comp_path"]
-    elif not _c.isCOMP:
-        report["fatal"] = _p["comp_path"] + " is not a COMP"
-    else:
-        _c.save(_p["tox_path"], createFolders=True)
-        report["saved"] = _p["tox_path"]
-        report["size"] = os.path.getsize(_p["tox_path"]) if os.path.isfile(_p["tox_path"]) else None
-except Exception:
-    report["fatal"] = traceback.format_exc().splitlines()[-1]
-print(json.dumps(report))
-`;
-
 export async function makePortableToxImpl(ctx: ToolContext, args: MakePortableToxArgs) {
   const name = safeFileStem(args.name ?? basename(args.comp_path), "component");
   const outDir = resolve(args.out_dir);
@@ -337,11 +308,17 @@ export async function makePortableToxImpl(ctx: ToolContext, args: MakePortableTo
   return guardTd(
     async () => {
       mkdirSync(outDir, { recursive: true });
-      const exec = await ctx.client.executePythonScript(
-        buildPayloadScript(SAVE_TOX_SCRIPT, { comp_path: args.comp_path, tox_path: toxPath }),
-        true,
-      );
-      const report = parsePythonReport<SaveToxReport>(exec.stdout);
+      let report: TdSaveToxReport;
+      try {
+        report = await ctx.client.saveTox(args.comp_path, toxPath, true);
+      } catch (err) {
+        if (isMissingEndpoint(err)) {
+          throw new Error(
+            "make_portable_tox requires the typed POST /api/projects/{path}/tox route; upgrade or reload the installed TouchDesigner bridge",
+          );
+        }
+        throw err;
+      }
       if (report.fatal) return { report };
       const copiedDocs: string[] = [];
       const readmeWarnings: string[] = [];
@@ -349,11 +326,7 @@ export async function makePortableToxImpl(ctx: ToolContext, args: MakePortableTo
 
       if (args.include_readme ?? true) {
         try {
-          const readmeExec = await ctx.client.executePythonScript(
-            buildGenerateReadmeScript({ path: args.comp_path }),
-            true,
-          );
-          const readmeReport = parsePythonReport<ReadmeReport>(readmeExec.stdout);
+          const readmeReport: ReadmeReport = await ctx.client.getReadmeReport(args.comp_path);
           if (readmeReport.fatal) {
             readmeWarnings.push(`README skipped: ${readmeReport.fatal}`);
           } else {
@@ -917,7 +890,7 @@ export const libraryRegistrars: ToolRegistrar[] = [
       {
         title: "Make portable tox",
         description:
-          "Save a COMP as a .tox package, write a tdmcp-component manifest beside it, and by default include a README.md documenting node inventory, custom parameters, inputs/outputs and external file references.",
+          "Save a COMP as a .tox package through typed POST /api/projects/{path}/tox, write a tdmcp-component manifest beside it, and by default include a README.md documenting node inventory, custom parameters, inputs/outputs and external file references. A missing .tox route means the installed bridge is stale and should be upgraded or reloaded.",
         inputSchema: makePortableToxSchema.shape,
         annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
       },

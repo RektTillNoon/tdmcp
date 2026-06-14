@@ -66,42 +66,40 @@ function withVault(fn: (vault: Vault) => Promise<void>): Promise<void> {
   );
 }
 
-// Decode the base64 payload from a captured script body.
-function decodePayload(script: string): Record<string, unknown> {
-  const m = /b64decode\("([^"]+)"\)/.exec(script);
-  if (!m) throw new Error("no payload in script");
-  return JSON.parse(Buffer.from(m[1] ?? "", "base64").toString("utf8")) as Record<string, unknown>;
+interface MorphRouteCall {
+  method: "GET" | "POST";
+  pathname: string;
+  body?: unknown;
 }
 
-interface ExecCall {
-  script: string;
-  payload: Record<string, unknown>;
-}
-
-/**
- * Drive sequential /api/exec responses, capturing each call. `replies` is a
- * queue of stdout reports (JSON-stringified). Once exhausted, returns an empty
- * stdout (which will surface as a parse error — tests should provide enough).
- */
-function mockExecSequence(replies: Record<string, unknown>[]): { calls: ExecCall[] } {
-  const calls: ExecCall[] = [];
-  let i = 0;
+function mockMorphPackRoutes(options: {
+  reads?: Record<string, unknown>[];
+  writes?: Record<string, unknown>[];
+}): { calls: MorphRouteCall[] } {
+  const calls: MorphRouteCall[] = [];
+  let readIndex = 0;
+  let writeIndex = 0;
   server.use(
-    http.post(`${TD_BASE}/api/exec`, async ({ request }) => {
-      const body = (await request.json()) as { script: string };
-      const script = body.script ?? "";
-      let payload: Record<string, unknown> = {};
-      try {
-        payload = decodePayload(script);
-      } catch {
-        // not a payload-style script
-      }
-      calls.push({ script, payload });
-      const reply = replies[i++] ?? { warnings: [] };
+    http.get(`${TD_BASE}/api/nodes/:seg/morph_pack`, ({ request }) => {
+      calls.push({ method: "GET", pathname: new URL(request.url).pathname });
+      const reply = options.reads?.[readIndex++] ?? { warnings: [] };
       return HttpResponse.json({
         ok: true,
-        data: { result: null, stdout: JSON.stringify(reply) },
+        data: reply,
       });
+    }),
+    http.post(`${TD_BASE}/api/nodes/:seg/morph_pack`, async ({ request }) => {
+      calls.push({
+        method: "POST",
+        pathname: new URL(request.url).pathname,
+        body: await request.json(),
+      });
+      const reply = options.writes?.[writeIndex++] ?? {
+        slots_written: [],
+        slots_skipped: [],
+        warnings: [],
+      };
+      return HttpResponse.json({ ok: true, data: reply });
     }),
   );
   return { calls };
@@ -152,7 +150,7 @@ describe("morphPackSchema", () => {
 
 describe("morphPackImpl — no vault configured", () => {
   it("pack: returns isError with TDMCP_VAULT_PATH hint, no bridge call", async () => {
-    const { calls } = mockExecSequence([]);
+    const { calls } = mockMorphPackRoutes({});
     const result = await morphPackImpl(ctxNoVault(), {
       action: "pack",
       name: "warm_room",
@@ -166,7 +164,7 @@ describe("morphPackImpl — no vault configured", () => {
   });
 
   it("unpack: returns isError, no bridge call", async () => {
-    const { calls } = mockExecSequence([]);
+    const { calls } = mockMorphPackRoutes({});
     const result = await morphPackImpl(ctxNoVault(), {
       action: "unpack",
       name: "warm_room",
@@ -184,7 +182,7 @@ describe("morphPackImpl — no vault configured", () => {
 describe("morphPackImpl — vault path escape", () => {
   it("pack: returns errorResult, no bridge call", async () => {
     await withVault(async (vault) => {
-      const { calls } = mockExecSequence([]);
+      const { calls } = mockMorphPackRoutes({});
       const result = await morphPackImpl(ctxWith(vault), {
         action: "pack",
         name: "x",
@@ -205,20 +203,22 @@ describe("morphPackImpl — vault path escape", () => {
 describe("morphPackImpl — pack happy path", () => {
   it("writes a valid .morphpack.json with correct schema, provenance, and sha256", async () => {
     await withVault(async (vault) => {
-      mockExecSequence([
-        {
-          container: "/project1/warm_room",
-          target: "/project1/visual/feedback1",
-          target_optype: "feedbackTOP",
-          interpolation: "linear",
-          slots: ["dim", "bright"],
-          params_by_slot: {
-            dim: { feedback: 0.9, tx: 0.0, blur: 0.2 },
-            bright: { feedback: 0.4, tx: 0.1, blur: 0.0 },
+      mockMorphPackRoutes({
+        reads: [
+          {
+            container: "/project1/warm_room",
+            target: "/project1/visual/feedback1",
+            target_optype: "feedbackTOP",
+            interpolation: "linear",
+            slots: ["dim", "bright"],
+            params_by_slot: {
+              dim: { feedback: 0.9, tx: 0.0, blur: 0.2 },
+              bright: { feedback: 0.4, tx: 0.1, blur: 0.0 },
+            },
+            warnings: [],
           },
-          warnings: [],
-        },
-      ]);
+        ],
+      });
       const result = await morphPackImpl(ctxWith(vault), {
         action: "pack",
         name: "warm_room",
@@ -253,7 +253,7 @@ describe("morphPackImpl — pack happy path", () => {
     await withVault(async (vault) => {
       const rel = "MorphPacks/warm_room.morphpack.json";
       vault.write(rel, "{}");
-      const { calls } = mockExecSequence([]);
+      const { calls } = mockMorphPackRoutes({});
       const result = await morphPackImpl(ctxWith(vault), {
         action: "pack",
         name: "warm_room",
@@ -269,7 +269,7 @@ describe("morphPackImpl — pack happy path", () => {
 
   it("returns errorResult when the container is missing on pack", async () => {
     await withVault(async (vault) => {
-      mockExecSequence([{ container_missing: true, warnings: [] }]);
+      mockMorphPackRoutes({ reads: [{ container_missing: true, warnings: [] }] });
       const result = await morphPackImpl(ctxWith(vault), {
         action: "pack",
         name: "warm_room",
@@ -291,25 +291,27 @@ describe("morphPackImpl — unpack", () => {
       const doc = makeFixtureDoc();
       vault.write("MorphPacks/warm_room.morphpack.json", JSON.stringify(doc));
 
-      const { calls } = mockExecSequence([
-        // probe: container exists
-        {
-          container: "/project1/warm_room",
-          slots: [],
-          params_by_slot: {},
-          target: "/project1/visual/feedback1",
-          interpolation: "linear",
-          warnings: [],
-        },
-        // write
-        {
-          container: "/project1/warm_room",
-          target: "/project1/visual/feedback1",
-          slots_written: ["dim", "bright"],
-          slots_skipped: [],
-          warnings: [],
-        },
-      ]);
+      const { calls } = mockMorphPackRoutes({
+        reads: [
+          {
+            container: "/project1/warm_room",
+            slots: [],
+            params_by_slot: {},
+            target: "/project1/visual/feedback1",
+            interpolation: "linear",
+            warnings: [],
+          },
+        ],
+        writes: [
+          {
+            container: "/project1/warm_room",
+            target: "/project1/visual/feedback1",
+            slots_written: ["dim", "bright"],
+            slots_skipped: [],
+            warnings: [],
+          },
+        ],
+      });
 
       const result = await morphPackImpl(ctxWith(vault), {
         action: "unpack",
@@ -321,9 +323,12 @@ describe("morphPackImpl — unpack", () => {
 
       expect(result.isError).toBeFalsy();
       expect(calls).toHaveLength(2);
-      const writePayload = calls[1]?.payload as Record<string, unknown>;
+      const writePayload = calls[1]?.body as Record<string, unknown>;
       expect(writePayload.merge).toBe("replace");
-      expect(writePayload.container).toBe("/project1/warm_room");
+      expect(calls[1]?.pathname).toBe(
+        `/api/nodes/${encodeURIComponent("/project1/warm_room")}/morph_pack`,
+      );
+      expect(writePayload.build_if_missing).toBe(false);
       const looks = writePayload.looks as Array<{ id: string; parameters: Record<string, number> }>;
       expect(looks).toHaveLength(2);
       const dim = looks.find((l) => l.id === "dim");
@@ -336,25 +341,19 @@ describe("morphPackImpl — unpack", () => {
       const doc = makeFixtureDoc();
       vault.write("MorphPacks/warm_room.morphpack.json", JSON.stringify(doc));
 
-      const { calls } = mockExecSequence([
-        // probe: missing
-        { container_missing: true, warnings: [] },
-        // build
-        {
-          action: "build",
-          container: "/project1/warm_room",
-          target: "/project1/visual/feedback1",
-          warnings: [],
-        },
-        // write
-        {
-          container: "/project1/warm_room",
-          target: "/project1/visual/feedback1",
-          slots_written: ["dim", "bright"],
-          slots_skipped: [],
-          warnings: [],
-        },
-      ]);
+      const { calls } = mockMorphPackRoutes({
+        reads: [{ container_missing: true, warnings: [] }],
+        writes: [
+          {
+            container: "/project1/warm_room",
+            target: "/project1/visual/feedback1",
+            built: true,
+            slots_written: ["dim", "bright"],
+            slots_skipped: [],
+            warnings: [],
+          },
+        ],
+      });
 
       const result = await morphPackImpl(ctxWith(vault), {
         action: "unpack",
@@ -364,10 +363,12 @@ describe("morphPackImpl — unpack", () => {
         merge: "replace",
       });
       expect(result.isError).toBeFalsy();
-      expect(calls).toHaveLength(3);
-      const buildPayload = calls[1]?.payload as Record<string, unknown>;
-      expect(buildPayload.action).toBe("build");
-      expect(buildPayload.target_path).toBe("/project1/visual/feedback1");
+      expect(calls).toHaveLength(2);
+      const writePayload = calls[1]?.body as Record<string, unknown>;
+      expect(writePayload.build_if_missing).toBe(true);
+      expect(writePayload.parent_path).toBe("/project1");
+      expect(writePayload.name).toBe("warm_room");
+      expect(writePayload.target_path).toBe("/project1/visual/feedback1");
     });
   });
 
@@ -376,15 +377,16 @@ describe("morphPackImpl — unpack", () => {
       const doc = makeFixtureDoc();
       vault.write("MorphPacks/warm_room.morphpack.json", JSON.stringify(doc));
 
-      const { calls } = mockExecSequence([
-        { container_missing: true, warnings: [] },
-        { action: "build", container: "/project1/warm_room", warnings: [] },
-        {
-          container: "/project1/warm_room",
-          slots_written: ["dim", "bright"],
-          warnings: [],
-        },
-      ]);
+      const { calls } = mockMorphPackRoutes({
+        reads: [{ container_missing: true, warnings: [] }],
+        writes: [
+          {
+            container: "/project1/warm_room",
+            slots_written: ["dim", "bright"],
+            warnings: [],
+          },
+        ],
+      });
 
       await morphPackImpl(ctxWith(vault), {
         action: "unpack",
@@ -395,8 +397,9 @@ describe("morphPackImpl — unpack", () => {
         merge: "replace",
       });
 
-      const buildPayload = calls[1]?.payload as Record<string, unknown>;
-      expect(buildPayload.target_path).toBe("/project1/elsewhere/feedback2");
+      const writePayload = calls[1]?.body as Record<string, unknown>;
+      expect(writePayload.build_if_missing).toBe(true);
+      expect(writePayload.target_path).toBe("/project1/elsewhere/feedback2");
     });
   });
 
@@ -406,7 +409,7 @@ describe("morphPackImpl — unpack", () => {
       const bad = { ...doc, schema_version: 99 };
       vault.write("MorphPacks/warm_room.morphpack.json", JSON.stringify(bad));
 
-      const { calls } = mockExecSequence([]);
+      const { calls } = mockMorphPackRoutes({});
       const result = await morphPackImpl(ctxWith(vault), {
         action: "unpack",
         name: "warm_room",
@@ -430,21 +433,26 @@ describe("morphPackImpl — unpack", () => {
       };
       vault.write("MorphPacks/warm_room.morphpack.json", JSON.stringify(tampered));
 
-      mockExecSequence([
-        {
-          container: "/project1/warm_room",
-          slots: [],
-          params_by_slot: {},
-          target: "/project1/visual/feedback1",
-          interpolation: "linear",
-          warnings: [],
-        },
-        {
-          container: "/project1/warm_room",
-          slots_written: ["dim", "bright"],
-          warnings: [],
-        },
-      ]);
+      mockMorphPackRoutes({
+        reads: [
+          {
+            container: "/project1/warm_room",
+            slots: [],
+            params_by_slot: {},
+            target: "/project1/visual/feedback1",
+            interpolation: "linear",
+            warnings: [],
+          },
+        ],
+        writes: [
+          {
+            container: "/project1/warm_room",
+            slots_written: ["dim", "bright"],
+            slots_skipped: [],
+            warnings: [],
+          },
+        ],
+      });
 
       const result = await morphPackImpl(ctxWith(vault), {
         action: "unpack",
@@ -461,21 +469,26 @@ describe("morphPackImpl — unpack", () => {
 
   it("inline looks bypass the vault read", async () => {
     await withVault(async (vault) => {
-      const { calls } = mockExecSequence([
-        {
-          container: "/project1/warm_room",
-          slots: [],
-          params_by_slot: {},
-          target: "/project1/visual/feedback1",
-          interpolation: "linear",
-          warnings: [],
-        },
-        {
-          container: "/project1/warm_room",
-          slots_written: ["a"],
-          warnings: [],
-        },
-      ]);
+      const { calls } = mockMorphPackRoutes({
+        reads: [
+          {
+            container: "/project1/warm_room",
+            slots: [],
+            params_by_slot: {},
+            target: "/project1/visual/feedback1",
+            interpolation: "linear",
+            warnings: [],
+          },
+        ],
+        writes: [
+          {
+            container: "/project1/warm_room",
+            slots_written: ["a"],
+            slots_skipped: [],
+            warnings: [],
+          },
+        ],
+      });
       const result = await morphPackImpl(ctxWith(vault), {
         action: "unpack",
         name: "warm_room",
@@ -488,7 +501,7 @@ describe("morphPackImpl — unpack", () => {
       expect(result.isError).toBeFalsy();
       // No file in vault — proves no vault read was required.
       expect(vault.exists("MorphPacks/warm_room.morphpack.json")).toBe(false);
-      const writePayload = calls[1]?.payload as Record<string, unknown>;
+      const writePayload = calls[1]?.body as Record<string, unknown>;
       expect(writePayload.merge).toBe("union");
       const looks = writePayload.looks as Array<{ id: string }>;
       expect(looks[0]?.id).toBe("a");
@@ -501,7 +514,7 @@ describe("morphPackImpl — unpack", () => {
 describe("morphPackImpl — bridge offline", () => {
   it("pack returns a friendly errorResult and never throws", async () => {
     await withVault(async (vault) => {
-      server.use(http.post(`${TD_BASE}/api/exec`, () => HttpResponse.error()));
+      server.use(http.get(`${TD_BASE}/api/nodes/:seg/morph_pack`, () => HttpResponse.error()));
       const result = await morphPackImpl(ctxWith(vault), {
         action: "pack",
         name: "warm_room",
@@ -510,6 +523,37 @@ describe("morphPackImpl — bridge offline", () => {
         merge: "replace",
       });
       expect(result.isError).toBe(true);
+    });
+  });
+
+  it("stale bridge reports upgrade guidance and does not fall back to /api/exec", async () => {
+    await withVault(async (vault) => {
+      let execHits = 0;
+      server.use(
+        http.get(`${TD_BASE}/api/nodes/:seg/morph_pack`, () =>
+          HttpResponse.json(
+            { ok: false, error: { message: "endpoint not supported (older bridge)" } },
+            { status: 404 },
+          ),
+        ),
+        http.post(`${TD_BASE}/api/exec`, () => {
+          execHits += 1;
+          return HttpResponse.json({ ok: true, data: { stdout: "{}" } });
+        }),
+      );
+
+      const result = await morphPackImpl(ctxWith(vault), {
+        action: "pack",
+        name: "warm_room",
+        parent: "/project1",
+        overwrite: false,
+        merge: "replace",
+      });
+
+      expect(result.isError).toBe(true);
+      expect(execHits).toBe(0);
+      expect(textOf(result)).toContain("GET/POST /api/nodes/{path}/morph_pack");
+      expect(textOf(result)).toContain("upgrade or reload");
     });
   });
 });

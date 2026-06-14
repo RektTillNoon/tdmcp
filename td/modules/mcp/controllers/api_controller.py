@@ -24,10 +24,12 @@ from mcp.services import (
     param_text_service,
     preview_service,
     project_analysis_service,
+    readme_service,
     runtime_service,
     serialize_service,
     storage_service,
     system_service,
+    tox_service,
     transport_service,
 )
 
@@ -331,11 +333,43 @@ def _route_post_root(rest, body):
         _require(body, "enabled")
         return system_service.set_perform_mode(_as_bool(body["enabled"], "enabled"))
 
+    if rest == ["text_dat_binding"]:
+        # Constrained Text DAT create + file binding for vault text workflows.
+        # Survives ALLOW_EXEC=0; this sets DAT parameters, not arbitrary Python.
+        _require(body, "parent_path", "file")
+        return param_text_service.create_bound_text_dat(
+            body["parent_path"],
+            body.get("name"),
+            body["file"],
+            sync=_as_bool(body.get("sync", True), "sync"),
+        )
+
+    if rest == ["preset_morph"]:
+        # Typed create_preset_morph action route. This keeps the professional
+        # preset-morph authoring surface useful when arbitrary /api/exec is off.
+        _require(body, "action")
+        return api_service.manage_preset_morph(
+            body["action"],
+            parent_path=body.get("parent_path", "/project1"),
+            name=body.get("name", "preset_morph"),
+            target_path=body.get("target_path"),
+            include=body.get("include"),
+            slot=body.get("slot"),
+            weights=body.get("weights"),
+            morph_seconds=body.get("morph_seconds", 0),
+            quantize=body.get("quantize", "off"),
+            interpolation=body.get("interpolation", "linear"),
+        )
+
     if rest == ["serialize"]:
         # Read-only network serialization — survives ALLOW_EXEC=0 and replaces
         # serialize_network's legacy whole-script /api/exec walk.
         _require(body, "path")
-        return serialize_service.serialize_network(body["path"], body.get("max_nodes", 200))
+        return serialize_service.serialize_network(
+            body["path"],
+            body.get("max_nodes", 200),
+            include_defaults=_as_bool(body.get("include_defaults", False), "include_defaults"),
+        )
 
     if rest == ["inspect_component"]:
         # Read-only COMP storage/extension inspection — survives ALLOW_EXEC=0.
@@ -390,16 +424,56 @@ def _route_root(method, rest, query, body, webserver=None):
     return None
 
 
-def _route_projects(method, rest, query):
+def _route_projects(method, rest, query, body):
     if method == "GET" and len(rest) >= 3 and rest[-1] == "analysis":
         # /api/projects/<path…>/analysis — diagnostic scan, survives ALLOW_EXEC=0.
         recursive_raw = _qs(query, "recursive")
         recursive = True if recursive_raw is None else (recursive_raw == "true")
         return project_analysis_service.analyze(_node_path(rest[1:-1]), recursive=recursive)
+    if method == "GET" and len(rest) >= 3 and rest[-1] == "readme":
+        # /api/projects/<path…>/readme — documentation report for generate_readme.
+        return readme_service.generate_readme_report(_node_path(rest[1:-1]))
+    if method == "POST" and len(rest) >= 3 and rest[-1] == "tox":
+        # /api/projects/<path…>/tox — structured COMP .tox export, no exec script.
+        _require(body, "tox_path")
+        return tox_service.save_tox(
+            _node_path(rest[1:-1]),
+            body["tox_path"],
+            create_folders=_as_bool(body.get("create_folders", True), "create_folders"),
+        )
     return None
 
 
 def _route_node_special(method, rest, query, body):
+    if rest[-1] == "duplicate" and method == "POST":
+        return api_service.duplicate_node(
+            _node_path(rest[1:-1]),
+            name=body.get("name"),
+            parent_path=body.get("parent_path"),
+        )
+    if rest[-1] == "swap" and method == "POST":
+        _require(body, "new_type")
+        return api_service.swap_operator(
+            _node_path(rest[1:-1]),
+            body["new_type"],
+            preserve_parameters=_as_bool(
+                body.get("preserve_parameters", True), "preserve_parameters"
+            ),
+        )
+    if rest[-1] == "morph_pack" and method == "GET":
+        return api_service.read_morph_pack(_node_path(rest[1:-1]))
+    if rest[-1] == "morph_pack" and method == "POST":
+        _require(body, "looks")
+        return api_service.write_morph_pack(
+            _node_path(rest[1:-1]),
+            body["looks"],
+            merge=body.get("merge", "replace"),
+            target_path=body.get("target_path"),
+            build_if_missing=_as_bool(body.get("build_if_missing", False), "build_if_missing"),
+            parent_path=body.get("parent_path"),
+            name=body.get("name"),
+            interpolation=body.get("interpolation", "linear"),
+        )
     if rest[-1] == "method" and method == "POST":
         _require_exec_allowed("arbitrary method calls")
         _require(body, "method")
@@ -414,6 +488,11 @@ def _route_node_special(method, rest, query, body):
         return runtime_service.get_node_runtime(
             _node_path(rest[1:-1]),
             include_info_chop=_qs(query, "include_info_chop") == "true",
+        )
+    if rest[-1] == "channels" and method == "GET":
+        return runtime_service.get_node_channels(
+            _node_path(rest[1:-1]),
+            keys=(_qs(query, "keys").split(",") if _qs(query, "keys") else None),
         )
     if rest[-1] == "params" and method == "GET" and _qs(query, "modes") == "true":
         return param_text_service.read_param_modes(
@@ -485,7 +564,23 @@ def _route_preview(method, rest, query):
     return None
 
 
-def _route_network(method, rest, query):
+def _route_network(method, rest, query, body):
+    if method == "POST" and len(rest) >= 3 and rest[-1] == "rebuild":
+        _require(body, "spec")
+        return api_service.rebuild_network(
+            _node_path(rest[1:-1]),
+            body["spec"],
+            clear_existing=_as_bool(body.get("clear_existing", False), "clear_existing"),
+        )
+    if method == "POST" and len(rest) >= 3 and rest[-1] == "repair":
+        max_steps = int(body.get("max_steps", 3))
+        if max_steps < 1 or max_steps > 10:
+            raise ValueError("Field 'max_steps' must be between 1 and 10.")
+        return api_service.repair_network(
+            _node_path(rest[1:-1]),
+            max_steps=max_steps,
+            dry_run=_as_bool(body.get("dry_run", True), "dry_run"),
+        )
     if method == "GET" and len(rest) >= 3:
         kind = rest[-1]
         node_path = _node_path(rest[1:-1])
@@ -509,13 +604,13 @@ def _route(method, path, query, body, webserver=None):
     if routed is not None:
         return routed
     if rest and rest[0] == "projects":
-        routed = _route_projects(method, rest, query)
+        routed = _route_projects(method, rest, query, body)
     elif rest and rest[0] == "nodes":
         routed = _route_nodes(method, rest, query, body)
     elif rest and rest[0] == "preview":
         routed = _route_preview(method, rest, query)
     elif rest and rest[0] == "network":
-        routed = _route_network(method, rest, query)
+        routed = _route_network(method, rest, query, body)
     if routed is not None:
         return routed
     raise ValueError("Unsupported %s %s" % (method, path))

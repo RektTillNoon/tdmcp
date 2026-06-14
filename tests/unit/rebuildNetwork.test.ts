@@ -22,17 +22,6 @@ function makeCtx(): ToolContext {
   };
 }
 
-/** Pull the JSON payload out of a captured buildPayloadScript Python string. */
-function decodePayload(script: string): {
-  parent_path: string;
-  spec: unknown;
-  clear_existing: boolean;
-} {
-  const match = script.match(/b64decode\("([^"]+)"\)/);
-  if (!match?.[1]) throw new Error("no base64 payload found in script");
-  return JSON.parse(Buffer.from(match[1], "base64").toString("utf8"));
-}
-
 // Parse through the schema so the value matches the impl's (output) arg type —
 // defaulted fields (params/inputs/clear_existing/out_index/in_index) are required
 // on that type, and parsing fills them in exactly as a real call would.
@@ -81,89 +70,49 @@ describe("rebuildNetworkSchema", () => {
 });
 
 describe("rebuildNetworkImpl", () => {
-  it("sends the parent_path + spec through the payload and summarizes the report", async () => {
-    let captured = "";
+  it("posts the typed rebuild request and summarizes the report", async () => {
+    let pathname = "";
+    let body: unknown;
     server.use(
-      http.post(`${TD_BASE}/api/exec`, async ({ request }) => {
-        const body = (await request.json()) as { script: string };
-        captured = body.script;
+      http.post(`${TD_BASE}/api/network/:seg/rebuild`, async ({ request }) => {
+        pathname = new URL(request.url).pathname;
+        body = await request.json();
         return HttpResponse.json({
           ok: true,
           data: {
-            stdout: JSON.stringify({
-              parent_path: "/project1",
-              created: ["noise1", "level1"],
-              wired: 1,
-              params_set: 2,
-              cleared: 0,
-              warnings: [],
-            }),
+            parent_path: "/project1",
+            created: ["noise1", "level1"],
+            wired: 1,
+            params_set: 2,
+            cleared: 0,
+            warnings: [],
           },
         });
       }),
     );
 
     const result = await rebuildNetworkImpl(makeCtx(), TWO_NODE_SPEC);
-    expect(result.isError).toBeFalsy();
+    expect(result.isError, (result.content?.[0] as { text: string }).text).toBeFalsy();
 
-    // The payload carries exactly what we passed in.
-    const payload = decodePayload(captured);
-    expect(payload.parent_path).toBe("/project1");
-    expect(payload.clear_existing).toBe(false);
-    const spec = payload.spec as { nodes: Array<{ name: string; type: string }> };
-    expect(spec.nodes.map((n) => n.name)).toEqual(["noise1", "level1"]);
-    expect(spec.nodes.map((n) => n.type)).toEqual(["noiseTOP", "levelTOP"]);
+    expect(pathname).toBe(`/api/network/${encodeURIComponent("/project1")}/rebuild`);
+    expect(body).toEqual({ spec: TWO_NODE_SPEC.spec, clear_existing: false });
 
     const text = (result.content?.[0] as { text: string }).text;
     expect(text).toContain("Rebuilt 2 node(s), 1 wire(s) under /project1");
   });
 
-  it("resolves the operator type by name off td — never eval()s caller input", async () => {
-    let captured = "";
-    server.use(
-      http.post(`${TD_BASE}/api/exec`, async ({ request }) => {
-        captured = ((await request.json()) as { script: string }).script;
-        return HttpResponse.json({
-          ok: true,
-          data: {
-            stdout: JSON.stringify({
-              parent_path: "/project1",
-              created: ["noise1", "level1"],
-              wired: 1,
-              params_set: 2,
-              cleared: 0,
-              warnings: [],
-            }),
-          },
-        });
-      }),
-    );
-
-    await rebuildNetworkImpl(makeCtx(), TWO_NODE_SPEC);
-
-    // The operator type is a caller/LLM-controlled string; it must NEVER reach a
-    // Python eval() (that would be arbitrary code execution inside TouchDesigner).
-    // It must be resolved by name off the td module, which cannot run code.
-    expect(captured).not.toMatch(/\beval\s*\(/);
-    expect(captured).toContain("getattr(td, _type");
-    expect(captured).toContain("isidentifier()");
-    expect(captured).toContain("import td");
-  });
-
   it("reports warnings and a cleared count in the summary", async () => {
     server.use(
-      http.post(`${TD_BASE}/api/exec`, () =>
+      http.post(`${TD_BASE}/api/network/:seg/rebuild`, () =>
         HttpResponse.json({
           ok: true,
           data: {
-            stdout: JSON.stringify({
-              parent_path: "/project1",
-              created: ["noise1"],
-              wired: 0,
-              params_set: 1,
-              cleared: 3,
-              warnings: ["Unknown operator type 'bogusTOP' for node 'bad1'"],
-            }),
+            parent_path: "/project1",
+            created: ["noise1"],
+            wired: 0,
+            params_set: 1,
+            cleared: 3,
+            warnings: ["Unknown operator type 'bogusTOP' for node 'bad1'"],
           },
         }),
       ),
@@ -182,11 +131,17 @@ describe("rebuildNetworkImpl", () => {
 
   it("returns isError (and does not throw) when the bridge report has a fatal", async () => {
     server.use(
-      http.post(`${TD_BASE}/api/exec`, () =>
+      http.post(`${TD_BASE}/api/network/:seg/rebuild`, () =>
         HttpResponse.json({
           ok: true,
           data: {
-            stdout: JSON.stringify({ parent_path: "/nope", fatal: "Parent COMP not found: /nope" }),
+            parent_path: "/nope",
+            created: [],
+            wired: 0,
+            params_set: 0,
+            cleared: 0,
+            warnings: [],
+            fatal: "Parent COMP not found: /nope",
           },
         }),
       ),
@@ -203,8 +158,32 @@ describe("rebuildNetworkImpl", () => {
     expect(text).toContain("Parent COMP not found");
   });
 
+  it("reports a stale bridge without falling back to /api/exec", async () => {
+    let execHits = 0;
+    server.use(
+      http.post(`${TD_BASE}/api/network/:seg/rebuild`, () =>
+        HttpResponse.json(
+          { ok: false, error: { message: "endpoint not supported (older bridge)" } },
+          { status: 404 },
+        ),
+      ),
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execHits += 1;
+        return HttpResponse.json({ ok: true, data: { stdout: "{}" } });
+      }),
+    );
+
+    const result = await rebuildNetworkImpl(makeCtx(), TWO_NODE_SPEC);
+
+    expect(result.isError).toBe(true);
+    expect(execHits).toBe(0);
+    const text = (result.content?.[0] as { text: string }).text;
+    expect(text).toContain("POST /api/network/{path}/rebuild");
+    expect(text).toContain("upgrade or reload");
+  });
+
   it("returns isError (and does not throw) when TD is unreachable", async () => {
-    server.use(http.post(`${TD_BASE}/api/exec`, () => HttpResponse.error()));
+    server.use(http.post(`${TD_BASE}/api/network/:seg/rebuild`, () => HttpResponse.error()));
     const result = await rebuildNetworkImpl(makeCtx(), {
       parent_path: "/project1",
       spec: { nodes: [{ name: "a", type: "noiseTOP", params: {}, inputs: [] }] },

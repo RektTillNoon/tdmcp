@@ -24,6 +24,9 @@ import td
 # TouchDesigner injects globals (op, ParMode, operator classes) only into
 # DAT/Textport scope, not into imported modules — so reach them via `td`.
 op = td.op
+_GRID_COL_STEP = 260
+_GRID_ROW_STEP = 200
+_GRID_ROWS = 6
 
 
 def _json_safe(value):
@@ -278,3 +281,122 @@ def put_dat_text(path, text):
     old_length = len(node.text)
     node.text = text
     return {"path": path, "old_length": old_length, "new_length": len(text)}
+
+
+def _node_number(node, attr):
+    try:
+        value = getattr(node, attr)
+        if value is None:
+            return 0.0
+        return float(value)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def _place_created_node(parent, node):
+    """Place a newly created DAT in the first free sibling grid cell."""
+    try:
+        children = list(parent.children)
+    except Exception:  # noqa: BLE001
+        children = [node]
+
+    def cell(child):
+        x = _node_number(child, "nodeX")
+        y = _node_number(child, "nodeY")
+        width = _node_number(child, "nodeWidth")
+        height = _node_number(child, "nodeHeight")
+        return (
+            round((x + width / 2.0) / _GRID_COL_STEP),
+            round(-(y + height / 2.0) / _GRID_ROW_STEP),
+        )
+
+    occupied = {cell(child) for child in children if child is not node}
+    index = 0
+    while (index // _GRID_ROWS, index % _GRID_ROWS) in occupied:
+        index += 1
+
+    col = index // _GRID_ROWS
+    row = index % _GRID_ROWS
+    x = col * _GRID_COL_STEP
+    y = -(row * _GRID_ROW_STEP)
+    node.nodeX = x
+    node.nodeY = y
+    return {"nodeX": x, "nodeY": y, "cell": [col, row], "occupied": len(occupied)}
+
+
+def _set_par_value(par_owner, name, value):
+    par = getattr(par_owner, name, None)
+    if par is None:
+        return False
+    try:
+        par.val = value
+        return True
+    except Exception:  # noqa: BLE001
+        try:
+            setattr(par_owner, name, value)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+
+def _pulse_par(par_owner, name):
+    par = getattr(par_owner, name, None)
+    if par is None:
+        return False
+    pulse = getattr(par, "pulse", None)
+    if pulse is None:
+        return False
+    try:
+        pulse()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def create_bound_text_dat(parent_path, name, file_path, sync=True):
+    """Create a Text DAT, bind it to a filesystem path, and place it in-grid.
+
+    This is the typed bridge path for ``bind_vault_text``. It preserves the
+    Text DAT's live file-binding semantics without requiring arbitrary
+    ``/api/exec`` code and assigns explicit network-editor coordinates
+    immediately after creation.
+    """
+    parent = op(parent_path)  # noqa: F821 - TD global
+    if parent is None:
+        raise LookupError("Parent not found: %s" % parent_path)
+    if not hasattr(parent, "create"):
+        raise ValueError("%s cannot create child operators." % parent_path)
+
+    text_cls = getattr(td, "textDAT", None)
+    if text_cls is None:
+        raise ValueError("td.textDAT is unavailable on this TouchDesigner build.")
+
+    dat = parent.create(text_cls, name) if name else parent.create(text_cls)
+    layout = _place_created_node(parent, dat)
+    warnings = []
+
+    par_owner = getattr(dat, "par", None)
+    if par_owner is None:
+        raise ValueError("%s has no parameter collection." % getattr(dat, "path", "<new textDAT>"))
+    if not _set_par_value(par_owner, "file", file_path):
+        raise ValueError("%s has no writable file parameter." % getattr(dat, "path", "<new textDAT>"))
+
+    synced = False
+    if _set_par_value(par_owner, "syncfile", bool(sync)):
+        synced = bool(sync)
+    elif sync:
+        warnings.append("syncfile parameter unavailable; DAT was bound as a one-shot file load.")
+
+    loaded = _pulse_par(par_owner, "loadonstartpulse")
+    if not loaded:
+        warnings.append("loadonstartpulse parameter unavailable; file may load on next cook/start.")
+
+    return {
+        "path": dat.path,
+        "parent": parent.path,
+        "file": file_path,
+        "synced": synced,
+        "loaded": loaded,
+        "warnings": warnings,
+        **layout,
+    }

@@ -41,11 +41,9 @@ function withVault(fn: (vault: Vault) => Promise<void>): Promise<void> {
     rmSync(dir, { recursive: true, force: true }),
   );
 }
-function mockCapture(report: Record<string, unknown>): void {
+function mockSerialize(report: Record<string, unknown>): void {
   server.use(
-    http.post(`${TD_BASE}/api/exec`, () =>
-      HttpResponse.json({ ok: true, data: { result: null, stdout: JSON.stringify(report) } }),
-    ),
+    http.post(`${TD_BASE}/api/serialize`, () => HttpResponse.json({ ok: true, data: report })),
   );
 }
 
@@ -264,17 +262,22 @@ describe("autoTagLibraryAssetImpl", () => {
 
   it("td_comp path: reads the bridge capture and returns a suggestion (no write without note_path)", async () => {
     await withVault(async (vault) => {
-      mockCapture({
-        comp: "/project1",
+      let execCalled = false;
+      mockSerialize({
+        root: "/project1",
         nodes: [
-          { name: "fb", type: "feedbackTOP" },
-          { name: "g", type: "glslTOP" },
-          { name: "n", type: "noiseTOP" },
+          { name: "fb", type: "feedbackTOP", inputs: [{ from: "g", out_index: 0, in_index: 0 }] },
+          { name: "g", type: "glslTOP", inputs: [{ from: "n", out_index: 0, in_index: 0 }] },
+          { name: "n", type: "noiseTOP", inputs: [] },
         ],
-        connections: [{ from: "n", to: "g", from_output: 0, to_input: 0 }],
-        python_code: {},
         warnings: [],
       });
+      server.use(
+        http.post(`${TD_BASE}/api/exec`, () => {
+          execCalled = true;
+          return HttpResponse.error();
+        }),
+      );
       const result = await autoTagLibraryAssetImpl(ctxWith(vault), {
         target: "td_comp",
         comp_path: "/project1",
@@ -297,6 +300,7 @@ describe("autoTagLibraryAssetImpl", () => {
       expect(data.note_path).toBeNull();
       expect(data.written).toBe(false);
       expect(data.suggested_tags).toEqual(expect.arrayContaining(["feedback", "glsl"]));
+      expect(execCalled).toBe(false);
     });
   });
 

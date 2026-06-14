@@ -31,35 +31,59 @@ function jsonOf(result: { content: unknown[] }) {
   return JSON.parse(m[1]);
 }
 
-function mockExecOnce(report: Record<string, unknown>) {
+function mockSwapOnce(
+  report: Record<string, unknown>,
+  capture?: (body: unknown, path: string) => void,
+) {
   server.use(
-    http.post(`${TD_BASE}/api/exec`, () =>
-      ok({ result: null, stdout: `${JSON.stringify(report)}\n` }),
-    ),
+    http.post(`${TD_BASE}/api/nodes/:seg/swap`, async ({ request }) => {
+      capture?.(await request.json(), new URL(request.url).pathname);
+      return ok(report);
+    }),
   );
 }
 
 describe("swapOperatorImpl", () => {
   it("reports preserved params and reconnected wires", async () => {
-    mockExecOnce({
-      node_path: "/project1/noise1",
-      new_type: "rampTOP",
-      old_type: "noiseTOP",
-      new_path: "/project1/noise1",
-      preserved_parameters: ["resolutionw", "resolutionh"],
-      dropped_parameters: ["period"],
-      reconnected_inputs: 1,
-      reconnected_outputs: 2,
-      failed_inputs: [],
-      failed_outputs: [],
-      warnings: [],
-    });
+    let body: unknown;
+    let pathname = "";
+    let execHits = 0;
+    mockSwapOnce(
+      {
+        node_path: "/project1/noise1",
+        new_type: "rampTOP",
+        old_type: "noiseTOP",
+        new_path: "/project1/noise1",
+        preserved_parameters: ["resolutionw", "resolutionh"],
+        dropped_parameters: ["period"],
+        reconnected_inputs: 1,
+        reconnected_outputs: 2,
+        failed_inputs: [],
+        failed_outputs: [],
+        warnings: [],
+      },
+      (capturedBody, capturedPath) => {
+        body = capturedBody;
+        pathname = capturedPath;
+      },
+    );
+    server.use(
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execHits++;
+        return ok({ result: null, stdout: "" });
+      }),
+    );
+
     const result = await swapOperatorImpl(makeCtx(), {
       node_path: "/project1/noise1",
       new_type: "rampTOP",
       preserve_parameters: true,
     });
+
     expect(result.isError).toBeFalsy();
+    expect(execHits).toBe(0);
+    expect(pathname).toBe(`/api/nodes/${encodeURIComponent("/project1/noise1")}/swap`);
+    expect(body).toEqual({ new_type: "rampTOP", preserve_parameters: true });
     const r = jsonOf(result);
     expect(r.preserved_parameters).toContain("resolutionw");
     expect(r.dropped_parameters).toContain("period");
@@ -67,7 +91,7 @@ describe("swapOperatorImpl", () => {
   });
 
   it("surfaces a fatal as an error result", async () => {
-    mockExecOnce({
+    mockSwapOnce({
       node_path: "/project1/nope",
       new_type: "rampTOP",
       fatal: "Node not found: /project1/nope",
@@ -81,11 +105,8 @@ describe("swapOperatorImpl", () => {
     expect(result.isError).toBe(true);
   });
 
-  // PR #38 regression: if creation of the replacement fails, the original
-  // must NOT be destroyed. The bridge script now creates at a `<name>__swap_tmp`
-  // sibling first and only destroys the original after a successful create.
   it("does not destroy the original when new_type is not creatable", async () => {
-    mockExecOnce({
+    mockSwapOnce({
       node_path: "/project1/noise1",
       new_type: "notARealOPType",
       old_type: "noiseTOP",
@@ -110,30 +131,8 @@ describe("swapOperatorImpl", () => {
     expect(text).toContain("not a creatable operator type");
   });
 
-  // PR #38: assert the embedded script does temp-create-before-destroy in the
-  // right order (temp create → destroy original → rename temp). This guards
-  // the order regardless of bridge response.
-  it("embedded script creates a __swap_tmp sibling BEFORE destroying the original", async () => {
-    const fs = await import("node:fs/promises");
-    const src = await fs.readFile(
-      new URL("../../src/tools/layer3/swapOperator.ts", import.meta.url),
-      "utf8",
-    );
-    const tmpIdx = src.indexOf("__swap_tmp");
-    const createIdx = src.indexOf('_parent.create(_p["new_type"], _tmp_name)');
-    const destroyIdx = src.indexOf("_old.destroy()");
-    const renameIdx = src.indexOf("_new.name = _name");
-    expect(tmpIdx).toBeGreaterThan(-1);
-    expect(createIdx).toBeGreaterThan(-1);
-    expect(destroyIdx).toBeGreaterThan(-1);
-    expect(renameIdx).toBeGreaterThan(-1);
-    // Order: create temp < destroy old < rename temp.
-    expect(createIdx).toBeLessThan(destroyIdx);
-    expect(destroyIdx).toBeLessThan(renameIdx);
-  });
-
   it("warns when the requested type is unknown to the knowledge base", async () => {
-    mockExecOnce({
+    mockSwapOnce({
       node_path: "/project1/noise1",
       new_type: "totallyMadeUpTOP",
       old_type: "noiseTOP",
@@ -155,5 +154,27 @@ describe("swapOperatorImpl", () => {
     // result.isError is falsy, but the warning string is in the report.
     const r = jsonOf(result);
     expect((r.warnings as string[]).some((w) => w.includes("totallyMadeUpTOP"))).toBe(true);
+  });
+
+  it("reports a stale bridge when the typed swap route is missing and never falls back to exec", async () => {
+    let execHits = 0;
+    server.use(
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execHits++;
+        return ok({ result: null, stdout: "" });
+      }),
+    );
+
+    const result = await swapOperatorImpl(makeCtx(), {
+      node_path: "/project1/noise1",
+      new_type: "rampTOP",
+      preserve_parameters: true,
+    });
+
+    expect(result.isError).toBe(true);
+    expect(execHits).toBe(0);
+    const text = (result.content[0] as { text: string }).text;
+    expect(text).toContain("POST /api/nodes/{path}/swap");
+    expect(text).toContain("upgrade or reload");
   });
 });

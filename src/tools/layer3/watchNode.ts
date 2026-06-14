@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { buildPayloadScript, parsePythonReport } from "../pythonReport.js";
+import { isMissingEndpoint, missingTypedRouteError, TdApiError } from "../../td-client/types.js";
+import type { TdNodeChannels, TdNodeRuntime, TdParamModes } from "../../td-client/validators.js";
 import { errorResult, structuredResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
 
@@ -49,17 +50,6 @@ export const watchNodeOutputSchema = z.object({
   snapshots: z.array(watchSnapshotSchema),
 });
 
-interface WatchNodeProbeReport {
-  path?: string;
-  type?: string;
-  family?: string;
-  state?: Record<string, unknown>;
-  parameters?: Record<string, unknown>;
-  channels?: Record<string, number>;
-  warnings?: string[];
-  fatal?: string;
-}
-
 interface WatchNodeSnapshot {
   sample_index: number;
   elapsed_ms: number;
@@ -72,127 +62,114 @@ interface WatchNodeSnapshot {
   warnings: string[];
 }
 
-const WATCH_NODE_SCRIPT = `
-import json, base64, traceback
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode("utf-8"))
-_param_keys = set(_p.get("parameter_keys") or [])
-_channel_keys = set(_p.get("channel_keys") or [])
-report = {
-    "path": _p["path"],
-    "type": "",
-    "warnings": [],
-    "state": {"errors": []},
-    "parameters": {},
-    "channels": {},
-}
-
-def _jsonable(_value):
-    try:
-        json.dumps(_value)
-        return _value
-    except Exception:
-        return str(_value)
-
-try:
-    _o = op(_p["path"])
-    if _o is None:
-        report["fatal"] = "Operator not found: " + str(_p["path"])
-    else:
-        try:
-            report["type"] = str(_o.type)
-        except Exception as _e:
-            report["warnings"].append("type unavailable: " + str(_e))
-        try:
-            report["family"] = str(_o.family)
-        except Exception:
-            pass
-
-        for _attr, _key, _cast in (
-            ("cookTime", "cook_time_ms", float),
-            ("totalCooks", "cook_count", int),
-            ("cookCount", "cook_count", int),
-            ("cookAbsFrame", "last_cook_frame", int),
-            ("numChans", "num_chans", int),
-            ("numSamples", "num_samples", int),
-            ("gpuMemory", "gpu_memory", int),
-        ):
-            if _key in report["state"]:
-                continue
-            try:
-                _v = getattr(_o, _attr, None)
-                if _v is not None:
-                    report["state"][_key] = _cast(_v)
-            except Exception:
-                pass
-
-        try:
-            _w = getattr(_o, "width", None)
-            _h = getattr(_o, "height", None)
-            if _w is not None and _h is not None:
-                report["state"]["resolution"] = [int(_w), int(_h)]
-        except Exception:
-            pass
-
-        try:
-            _errs = _o.errors(recurse=False)
-            if _errs:
-                for _e in _errs:
-                    report["state"]["errors"].extend(str(_e).splitlines())
-        except TypeError:
-            try:
-                _errs = _o.errors()
-                if _errs:
-                    for _e in _errs:
-                        report["state"]["errors"].extend(str(_e).splitlines())
-            except Exception as _e:
-                report["warnings"].append("errors unavailable: " + str(_e))
-        except Exception as _e:
-            report["warnings"].append("errors unavailable: " + str(_e))
-
-        try:
-            for _par in _o.pars():
-                try:
-                    _name = str(_par.name)
-                    if _param_keys and _name not in _param_keys:
-                        continue
-                    try:
-                        _val = _par.eval()
-                    except Exception:
-                        _val = getattr(_par, "val", None)
-                    report["parameters"][_name] = _jsonable(_val)
-                except Exception as _e:
-                    report["warnings"].append("parameter unavailable: " + str(_e))
-        except Exception as _e:
-            report["warnings"].append("parameters unavailable: " + str(_e))
-
-        try:
-            _chans = _o.chans()
-            for _chan in _chans:
-                try:
-                    _name = str(_chan.name)
-                    if _channel_keys and _name not in _channel_keys:
-                        continue
-                    _val = _chan.eval()
-                    if _val is not None:
-                        report["channels"][_name] = float(_val)
-                except Exception as _e:
-                    report["warnings"].append("channel unavailable: " + str(_e))
-        except Exception as _e:
-            report["warnings"].append("channels unavailable: " + str(_e))
-except Exception:
-    report["fatal"] = traceback.format_exc().splitlines()[-1]
-
-print(json.dumps(report))
-`;
-
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 function unique(items: string[]): string[] {
   return Array.from(new Set(items));
 }
 
-export function buildWatchNodeScript(payload: object): string {
-  return buildPayloadScript(WATCH_NODE_SCRIPT, payload);
+function optionalKeys(keys: string[] | undefined): string[] | undefined {
+  return keys && keys.length > 0 ? keys : undefined;
+}
+
+function staleWatchEndpointError(route: string, err: unknown): TdApiError {
+  return missingTypedRouteError("watch_node", route, err);
+}
+
+async function fetchRuntime(ctx: ToolContext, path: string): Promise<TdNodeRuntime> {
+  try {
+    return await ctx.client.getNodeRuntime(path, false);
+  } catch (err) {
+    if (isMissingEndpoint(err)) {
+      throw staleWatchEndpointError("GET /api/nodes/{path}/runtime", err);
+    }
+    throw err;
+  }
+}
+
+async function fetchParams(
+  ctx: ToolContext,
+  path: string,
+  keys: string[] | undefined,
+): Promise<TdParamModes> {
+  try {
+    return await ctx.client.readParameterModes(path, optionalKeys(keys), false);
+  } catch (err) {
+    if (isMissingEndpoint(err)) {
+      throw staleWatchEndpointError("GET /api/nodes/{path}/params", err);
+    }
+    throw err;
+  }
+}
+
+async function fetchChannels(
+  ctx: ToolContext,
+  path: string,
+  keys: string[] | undefined,
+): Promise<TdNodeChannels> {
+  try {
+    return await ctx.client.getNodeChannels(path, optionalKeys(keys));
+  } catch (err) {
+    if (isMissingEndpoint(err)) {
+      throw staleWatchEndpointError("GET /api/nodes/{path}/channels", err);
+    }
+    throw err;
+  }
+}
+
+function paramValue(param: TdParamModes["parameters"][number]): unknown {
+  if ("value" in param) return param.value;
+  if (param.expr !== undefined) return param.expr;
+  if (param.bind_expr !== undefined) return param.bind_expr;
+  if (param.export_op !== undefined) return param.export_op;
+  return null;
+}
+
+function paramsToRecord(params: TdParamModes): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const param of params.parameters) out[param.name] = paramValue(param);
+  return out;
+}
+
+function runtimeState(runtime: TdNodeRuntime): Record<string, unknown> {
+  const state: Record<string, unknown> = { errors: runtime.errors };
+  if (runtime.cook_time_ms !== undefined) state.cook_time_ms = runtime.cook_time_ms;
+  if (runtime.cook_count !== undefined) state.cook_count = runtime.cook_count;
+  if (runtime.last_cook_frame !== undefined) state.last_cook_frame = runtime.last_cook_frame;
+  if (runtime.resolution !== undefined) state.resolution = runtime.resolution;
+  if (runtime.num_chans !== undefined) state.num_chans = runtime.num_chans;
+  if (runtime.num_samples !== undefined) state.num_samples = runtime.num_samples;
+  if (runtime.gpu_memory !== undefined) state.gpu_memory = runtime.gpu_memory;
+  return state;
+}
+
+async function sampleNode(
+  ctx: ToolContext,
+  args: WatchNodeArgs,
+  sampleIndex: number,
+  elapsedMs: number,
+): Promise<WatchNodeSnapshot> {
+  const [runtime, params, channels] = await Promise.all([
+    fetchRuntime(ctx, args.path),
+    fetchParams(ctx, args.path, args.parameter_keys),
+    fetchChannels(ctx, args.path, args.channel_keys),
+  ]);
+
+  if (runtime.fatal) throw new TdApiError(runtime.fatal);
+  if (channels.fatal) throw new TdApiError(channels.fatal);
+
+  const warnings = [...runtime.warnings, ...params.warnings, ...channels.warnings];
+  return {
+    sample_index: sampleIndex,
+    elapsed_ms: elapsedMs,
+    path: runtime.path || args.path,
+    type: runtime.type || channels.type || "",
+    family: runtime.family ?? channels.family,
+    state: runtimeState(runtime),
+    parameters: paramsToRecord(params),
+    channels: channels.channels,
+    warnings,
+  };
 }
 
 export async function watchNodeImpl(ctx: ToolContext, args: WatchNodeArgs) {
@@ -202,38 +179,20 @@ export async function watchNodeImpl(ctx: ToolContext, args: WatchNodeArgs) {
 
   for (let i = 0; i < args.samples; i++) {
     try {
-      const script = buildWatchNodeScript({
-        path: args.path,
-        parameter_keys: args.parameter_keys,
-        channel_keys: args.channel_keys,
-      });
-      const exec = await ctx.client.executePythonScript(script, true);
-      const report = parsePythonReport<WatchNodeProbeReport>(exec.stdout);
-
-      if (report.fatal) {
-        if (snapshots.length === 0) {
-          return errorResult(`watch_node failed: ${report.fatal}`, report);
-        }
-        warnings.push(report.fatal);
-        break;
-      }
-
-      const sampleWarnings = report.warnings ?? [];
-      warnings.push(...sampleWarnings);
       const elapsedMs = Math.max(0, Date.now() - startedAt);
-      snapshots.push({
-        sample_index: i,
-        elapsed_ms: elapsedMs,
-        path: report.path ?? args.path,
-        type: report.type ?? "",
-        family: report.family,
-        state: report.state ?? {},
-        parameters: report.parameters ?? {},
-        channels: report.channels ?? {},
-        warnings: sampleWarnings,
-      });
+      const snapshot = await sampleNode(ctx, args, i, elapsedMs);
+      warnings.push(...snapshot.warnings);
+      snapshots.push(snapshot);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (snapshots.length === 0) {
+        return errorResult(msg, {
+          path: args.path,
+          requested_samples: args.samples,
+          interval_ms: args.interval_ms,
+          warnings: [msg],
+        });
+      }
       warnings.push(
         `Only ${snapshots.length}/${args.samples} samples collected before bridge error: ${msg}`,
       );
@@ -277,7 +236,7 @@ export const registerWatchNode: ToolRegistrar = (server, ctx) => {
     {
       title: "Watch node",
       description:
-        "Read-only: sample one TouchDesigner operator over a short interval and return runtime state, readable parameter values, and CHOP channel values when available. Missing TD attributes/channels are reported as warnings instead of failing the watch. Returns {path, requested_samples, collected_samples, interval_ms, window_ms, warnings[], snapshots[]} where each snapshot has {sample_index, elapsed_ms, path, type, family, state, parameters, channels, warnings}.",
+        "Read-only typed sampler: collect short-window snapshots of one TouchDesigner operator through GET /api/nodes/{path}/runtime, GET /api/nodes/{path}/params, and GET /api/nodes/{path}/channels. Missing TD attributes/channels are reported as warnings instead of failing the watch. Returns {path, requested_samples, collected_samples, interval_ms, window_ms, warnings[], snapshots[]} where each snapshot has {sample_index, elapsed_ms, path, type, family, state, parameters, channels, warnings}.",
       inputSchema: watchNodeSchema.shape,
       outputSchema: watchNodeOutputSchema.shape,
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },

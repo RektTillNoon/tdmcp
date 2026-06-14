@@ -7,11 +7,11 @@ module imports cleanly off-TD (mirrors ``mcp/services/api_service.py``). Raise
 
 Verbs (exhaustive, matches the Node-side tool schema):
   - ``status`` -> no mutation; returns the current timeline state
-  - ``play``  -> ``project.play = True``
-  - ``pause`` -> ``project.play = False``
-  - ``seek``  -> ``me.time.frame = clamp(frame, [startFrame, endFrame])``
+  - ``play``  -> ``op('/').time.play = True``
+  - ``pause`` -> ``op('/').time.play = False``
+  - ``seek``  -> ``op('/').time.frame = clamp(frame, [startFrame, endFrame])``
   - ``cue``   -> ``project.cue(name)`` (rejected if the cue is unknown)
-  - ``rate``  -> ``project.rate = float(rate)``
+  - ``rate``  -> ``op('/').time.rate = float(rate)``
 
 Returns the §3.x timeline-state dict the Node tool already emits — same shape as
 the legacy exec path, so the rewired tool can collapse both branches into one
@@ -19,15 +19,40 @@ result handler.
 """
 
 
+def _timeline(td):
+    """Return the root timeline Time COMP that owns global transport state."""
+    op_fn = getattr(td, "op", None)
+    root = op_fn("/") if op_fn is not None else None
+    root_time = getattr(root, "time", None) if root is not None else None
+    if root_time is None:
+        raise AttributeError("TouchDesigner root timeline is unavailable")
+    return root_time
+
+
+def _read_rate(timeline):
+    return float(timeline.rate)
+
+
+def _start_frame(timeline):
+    return int(timeline.start)
+
+
+def _end_frame(timeline):
+    return int(timeline.end)
+
+
 def _state(td):
     """Snapshot the live timeline state in the documented shape."""
     project = td.project
+    timeline = _timeline(td)
+    start_frame = _start_frame(timeline)
+    end_frame = _end_frame(timeline)
     return {
-        "play": bool(project.play),
-        "frame": int(td.me.time.frame) if hasattr(td, "me") else int(project.startFrame),
-        "rate": float(project.rate),
-        "startFrame": int(project.startFrame),
-        "endFrame": int(project.endFrame),
+        "play": bool(timeline.play),
+        "frame": int(getattr(timeline, "frame", start_frame)),
+        "rate": _read_rate(timeline),
+        "startFrame": start_frame,
+        "endFrame": end_frame,
         "fps": float(getattr(project, "cookRate", 60.0)),
     }
 
@@ -41,20 +66,19 @@ def control(action, frame=None, rate=None, cue_name=None):
     import td
 
     project = td.project
+    timeline = _timeline(td)
 
     if action == "status":
         pass
     elif action == "play":
-        project.play = True
+        timeline.play = True
     elif action == "pause":
-        project.play = False
+        timeline.play = False
     elif action == "seek":
         if frame is None:
             raise ValueError("seek requires `frame`.")
-        target = max(int(project.startFrame), min(int(frame), int(project.endFrame)))
-        # ``me.time.frame`` is the documented way to scrub; project.frame is read-only
-        # on some builds. The router does not have ``me`` in scope, so reach via ``td``.
-        td.me.time.frame = target
+        target = max(_start_frame(timeline), min(int(frame), _end_frame(timeline)))
+        timeline.frame = target
     elif action == "cue":
         if not cue_name:
             raise ValueError("cue requires `cueName`.")
@@ -65,7 +89,9 @@ def control(action, frame=None, rate=None, cue_name=None):
     elif action == "rate":
         if rate is None:
             raise ValueError("rate requires `rate`.")
-        project.rate = float(rate)
+        if not hasattr(timeline, "rate"):
+            raise ValueError("rate is not supported by this TouchDesigner timeline")
+        timeline.rate = float(rate)
     else:
         raise ValueError("Unsupported transport action: %r" % action)
 

@@ -9,7 +9,6 @@ import { RecipeLibrary } from "../../src/recipes/loader.js";
 import { TouchDesignerClient } from "../../src/td-client/touchDesignerClient.js";
 import type { DocSiteReport } from "../../src/tools/layer3/projectDocumentationSite.js";
 import {
-  buildDocSiteScript,
   buildReadmeMd,
   buildTopologyMd,
   pickOutputTops,
@@ -71,10 +70,13 @@ function makeReport(overrides: Partial<DocSiteReport> = {}): DocSiteReport {
   };
 }
 
-function overrideExec(stdout: string): void {
+function overrideTopology(report: DocSiteReport): void {
   server.use(
-    http.post(`${TD_BASE}/api/exec`, () =>
-      HttpResponse.json({ ok: true, data: { result: null, stdout } }),
+    http.get(`${TD_BASE}/api/network/:seg/topology`, () =>
+      HttpResponse.json({
+        ok: true,
+        data: { nodes: report.nodes, connections: report.connections },
+      }),
     ),
   );
 }
@@ -125,26 +127,18 @@ describe("pickOutputTops (pure)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Payload encoding
-// ---------------------------------------------------------------------------
-describe("buildDocSiteScript", () => {
-  it("encodes parent_path into the base64 payload", () => {
-    const script = buildDocSiteScript({ parent_path: "/project1/myComp" });
-    const b64 = /b64decode\("([^"]+)"\)/.exec(script)?.[1];
-    if (b64 === undefined) throw new Error("no base64 payload in script");
-    const payload = JSON.parse(Buffer.from(b64, "base64").toString("utf-8")) as {
-      parent_path: string;
-    };
-    expect(payload.parent_path).toBe("/project1/myComp");
-  });
-});
-
-// ---------------------------------------------------------------------------
 // Handler integration (mocked bridge)
 // ---------------------------------------------------------------------------
 describe("projectDocumentationSiteImpl", () => {
   it("writes README.md and topology.md into out_dir with node count + Mermaid", async () => {
-    overrideExec(JSON.stringify(makeReport()));
+    overrideTopology(makeReport());
+    let execCalled = false;
+    server.use(
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execCalled = true;
+        return HttpResponse.error();
+      }),
+    );
     const dir = freshDir();
 
     const result = await projectDocumentationSiteImpl(makeCtx(), {
@@ -166,10 +160,11 @@ describe("projectDocumentationSiteImpl", () => {
     expect(topo).toContain("graph LR");
     expect(topo).toContain("n0 --> n1");
     expect(topo).toContain("n1 --> n2");
+    expect(execCalled).toBe(false);
   });
 
   it("uses the explicit title when provided", async () => {
-    overrideExec(JSON.stringify(makeReport()));
+    overrideTopology(makeReport());
     const dir = freshDir();
 
     await projectDocumentationSiteImpl(makeCtx(), {
@@ -191,7 +186,7 @@ describe("projectDocumentationSiteImpl", () => {
         return HttpResponse.json({ ok: false, error: { message: "should not be called" } });
       }),
     );
-    overrideExec(JSON.stringify(makeReport()));
+    overrideTopology(makeReport());
     const dir = freshDir();
 
     const result = await projectDocumentationSiteImpl(makeCtx(), {
@@ -213,7 +208,7 @@ describe("projectDocumentationSiteImpl", () => {
 
   it("captures previews and writes a gallery when include_thumbnails is true", async () => {
     // Default /api/preview/:seg mock returns a 1x1 PNG base64.
-    overrideExec(JSON.stringify(makeReport()));
+    overrideTopology(makeReport());
     const dir = freshDir();
 
     const result = await projectDocumentationSiteImpl(makeCtx(), {
@@ -234,14 +229,14 @@ describe("projectDocumentationSiteImpl", () => {
     expect(readFileSync(join(dir, "gallery.md"), "utf8")).toContain("![out1](thumbs/out1.png)");
   });
 
-  it("returns an isError result when the Python report carries a fatal field", async () => {
-    overrideExec(
-      JSON.stringify({
-        nodes: [],
-        connections: [],
-        warnings: [],
-        fatal: "Network not found: /project1/ghost",
-      }),
+  it("returns an isError result when the typed topology route reports a missing network", async () => {
+    server.use(
+      http.get(`${TD_BASE}/api/network/:seg/topology`, () =>
+        HttpResponse.json(
+          { ok: false, error: { message: "Network not found: /project1/ghost" } },
+          { status: 400 },
+        ),
+      ),
     );
     const dir = freshDir();
 
@@ -260,7 +255,7 @@ describe("projectDocumentationSiteImpl", () => {
   });
 
   it("does NOT throw when the bridge is offline - returns an isError result", async () => {
-    server.use(http.post(`${TD_BASE}/api/exec`, () => HttpResponse.error()));
+    server.use(http.get(`${TD_BASE}/api/network/:seg/topology`, () => HttpResponse.error()));
     const dir = freshDir();
 
     const result = await projectDocumentationSiteImpl(makeCtx(), {
@@ -290,7 +285,7 @@ describe("projectDocumentationSiteImpl", () => {
   });
 
   it("returns isError instead of writing to cwd when out_dir is blank", async () => {
-    overrideExec(JSON.stringify(makeReport()));
+    overrideTopology(makeReport());
 
     const result = await projectDocumentationSiteImpl(makeCtx(), {
       parent_path: "/project1",

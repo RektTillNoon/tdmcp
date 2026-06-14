@@ -81,10 +81,16 @@ class _FakeNode:
         self.numChans = 2
         self.numSamples = 512
         self._errors = ""
+        self._channels = [_Chan("chan1", 0.25), _Chan("chan2", 0.75)]
         self._parent = _Parent()
 
     def errors(self, recurse=False):
         return self._errors
+
+    def chans(self):
+        if self.family != "CHOP":
+            raise AttributeError("operator has no chans() method")
+        return self._channels
 
     def parent(self):
         return self._parent
@@ -134,6 +140,25 @@ class RuntimeServiceTests(unittest.TestCase):
 
         self.assertIn("Operator not found", report["fatal"])
         self.assertEqual(report["errors"], [])
+
+    def test_reads_chop_channel_values_with_key_filter(self):
+        node = _FakeNode(path="/project1/audioin1", family="CHOP")
+        with mock.patch.object(runtime_service.td, "op", lambda path: node):
+            report = runtime_service.get_node_channels("/project1/audioin1", keys=["chan2"])
+
+        self.assertEqual(report["path"], "/project1/audioin1")
+        self.assertEqual(report["type"], "audiodeviceinCHOP")
+        self.assertEqual(report["family"], "CHOP")
+        self.assertEqual(report["channels"], {"chan2": 0.75})
+        self.assertEqual(report["warnings"], [])
+
+    def test_channel_read_falls_forward_for_non_chop(self):
+        node = _FakeNode(path="/project1/noise1", family="TOP")
+        with mock.patch.object(runtime_service.td, "op", lambda path: node):
+            report = runtime_service.get_node_channels("/project1/noise1")
+
+        self.assertEqual(report["channels"], {})
+        self.assertIn("channels unavailable", report["warnings"][0])
 
     def test_info_chop_probe_creates_cooks_reads_and_destroys_temp_node(self):
         node = _FakeNode()

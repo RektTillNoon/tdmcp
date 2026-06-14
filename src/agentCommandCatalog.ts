@@ -869,7 +869,7 @@ export const AGENT_COMMAND_CATALOG = [
   {
     command: "get-inline-preview",
     summary:
-      "Inline inspection snapshot for one operator: small base64 thumbnail + errors (self + parents) + top-N changed-from-default parameters + 1-line cook stats. Single-round-trip 'is this op alive/healthy?' read.",
+      "Inline inspection snapshot for one operator: bridge thumbnail + errors (self + parents) + top-N changed-from-default parameters + 1-line cook stats through typed routes.",
     mutates: false,
     unsafe: false,
     source: "tool",

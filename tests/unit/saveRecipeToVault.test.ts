@@ -47,23 +47,28 @@ function withVault(fn: (vault: Vault) => Promise<void>): Promise<void> {
   );
 }
 
-// Override the bridge's exec to return a captured-network report (the Python capture pass result).
-function mockCapture(report: Record<string, unknown>): void {
+function mockSerialize(report: Record<string, unknown>): void {
   server.use(
-    http.post(`${TD_BASE}/api/exec`, () =>
-      HttpResponse.json({ ok: true, data: { result: null, stdout: JSON.stringify(report) } }),
-    ),
+    http.post(`${TD_BASE}/api/serialize`, () => HttpResponse.json({ ok: true, data: report })),
   );
 }
 
 const FULL_CAPTURE = {
-  comp: "/project1",
+  root: "/project1",
   nodes: [
-    { name: "noise1", type: "noiseTOP", parameters: { period: 4 } },
-    { name: "blur1", type: "blurTOP", parameters: { size: 2 } },
+    {
+      name: "noise1",
+      type: "noiseTOP",
+      params: { period: { value: 4, mode: "CONSTANT" } },
+      inputs: [],
+    },
+    {
+      name: "blur1",
+      type: "blurTOP",
+      params: { size: { value: 2, mode: "CONSTANT" } },
+      inputs: [{ from: "noise1", out_index: 0, in_index: 0 }],
+    },
   ],
-  connections: [{ from: "noise1", to: "blur1", from_output: 0, to_input: 0 }],
-  python_code: {},
   warnings: [],
 };
 
@@ -95,7 +100,14 @@ describe("saveRecipeToVaultImpl", () => {
 
   it("captures the COMP's children and writes a recipe note", async () => {
     await withVault(async (vault) => {
-      mockCapture(FULL_CAPTURE);
+      let execHits = 0;
+      mockSerialize(FULL_CAPTURE);
+      server.use(
+        http.post(`${TD_BASE}/api/exec`, () => {
+          execHits += 1;
+          return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
+        }),
+      );
       const result = await saveRecipeToVaultImpl(ctxWith(vault), {
         id: "myrec",
         comp_path: "/project1",
@@ -104,6 +116,7 @@ describe("saveRecipeToVaultImpl", () => {
         thumbnail: false,
       });
       expect(result.isError).toBeFalsy();
+      expect(execHits).toBe(0);
       // The recipe note now exists in the vault.
       expect(vault.exists("Recipes/myrec.md")).toBe(true);
       const data = jsonOf<{ id: string; nodes: number; connections: number }>(result);
@@ -115,7 +128,7 @@ describe("saveRecipeToVaultImpl", () => {
 
   it("errors when the captured network has no operators", async () => {
     await withVault(async (vault) => {
-      mockCapture({ comp: "/project1", nodes: [], connections: [], python_code: {}, warnings: [] });
+      mockSerialize({ root: "/project1", nodes: [], warnings: [] });
       const result = await saveRecipeToVaultImpl(ctxWith(vault), {
         id: "empty",
         comp_path: "/project1",
@@ -129,7 +142,7 @@ describe("saveRecipeToVaultImpl", () => {
 
   it("auto_tag: false (default) does not add heuristic tags to the recipe", async () => {
     await withVault(async (vault) => {
-      mockCapture(FULL_CAPTURE);
+      mockSerialize(FULL_CAPTURE);
       const result = await saveRecipeToVaultImpl(ctxWith(vault), {
         id: "default_tags",
         comp_path: "/project1",
@@ -149,7 +162,7 @@ describe("saveRecipeToVaultImpl", () => {
 
   it("auto_tag: true merges heuristic tags into the recipe frontmatter", async () => {
     await withVault(async (vault) => {
-      mockCapture(FULL_CAPTURE);
+      mockSerialize(FULL_CAPTURE);
       const result = await saveRecipeToVaultImpl(ctxWith(vault), {
         id: "tagged_rec",
         comp_path: "/project1",
@@ -171,13 +184,11 @@ describe("saveRecipeToVaultImpl", () => {
 
   it("surfaces a capture fatal as an error", async () => {
     await withVault(async (vault) => {
-      mockCapture({
-        comp: "/nope",
+      mockSerialize({
+        root: "/nope",
         nodes: [],
-        connections: [],
-        python_code: {},
         warnings: [],
-        fatal: "Operator not found: /nope",
+        fatal: "Root not found: /nope",
       });
       const result = await saveRecipeToVaultImpl(ctxWith(vault), {
         id: "rec",
@@ -187,6 +198,42 @@ describe("saveRecipeToVaultImpl", () => {
       });
       expect(result.isError).toBe(true);
       expect(textOf(result)).toContain("Capture failed");
+    });
+  });
+
+  it("captures text DAT bodies through the typed DAT text route", async () => {
+    await withVault(async (vault) => {
+      mockSerialize({
+        root: "/project1",
+        nodes: [{ name: "script1", type: "textDAT", params: {}, inputs: [] }],
+        warnings: [],
+      });
+      server.use(
+        http.get(`${TD_BASE}/api/nodes/:seg/text`, ({ params }) =>
+          HttpResponse.json({
+            ok: true,
+            data: {
+              path: decodeURIComponent(params.seg as string),
+              text: "print('hello')",
+              is_table: false,
+              num_rows: 0,
+              num_cols: 0,
+            },
+          }),
+        ),
+      );
+      const result = await saveRecipeToVaultImpl(ctxWith(vault), {
+        id: "script_rec",
+        comp_path: "/project1",
+        overwrite: false,
+        thumbnail: false,
+      });
+      expect(result.isError).toBeFalsy();
+      const md = vault.read("Recipes/script_rec.md");
+      expect(md).toContain("script1");
+      expect(md).toContain("print('hello')");
+      const data = jsonOf<{ captured_text: string[] }>(result);
+      expect(data.captured_text).toEqual(["script1"]);
     });
   });
 });

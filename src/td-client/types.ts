@@ -63,6 +63,28 @@ export function isMissingEndpoint(err: unknown): boolean {
   return /^Unsupported (GET|POST|PUT|PATCH|DELETE) /.test(err.message);
 }
 
+/** Preserve bridge error metadata when rewording an absent-route failure. */
+export function missingEndpointError(message: string, cause: unknown): TdApiError {
+  return new TdApiError(message, {
+    status: cause instanceof TdApiError ? cause.status : undefined,
+    apiCode: cause instanceof TdApiError ? cause.apiCode : undefined,
+    cause,
+  });
+}
+
+/** Standard stale-bridge message for tools that require a first-class REST route. */
+export function missingTypedRouteError(
+  toolName: string,
+  route: string,
+  cause: unknown,
+): TdApiError {
+  const suffix = cause instanceof Error ? `: ${cause.message}` : "";
+  return missingEndpointError(
+    `${toolName} requires the typed ${route} route; upgrade or reload the installed TouchDesigner bridge${suffix}`,
+    cause,
+  );
+}
+
 /**
  * Canonical "prefer the newest first-class REST endpoint, then fall back only
  * when that route is absent" wrapper.
@@ -103,18 +125,29 @@ export type {
   TdComponentStorage,
   TdComponentStorageAction,
   TdConnection,
+  TdDatTextBinding,
   TdDeleteResult,
   TdExecResult,
   TdInfo,
   TdMethodResult,
+  TdMorphPackReadReport,
+  TdMorphPackWriteReport,
+  TdNetworkRebuildReport,
+  TdNetworkRepairReport,
+  TdNodeChannels,
   TdNodeDetail,
+  TdNodeDuplicateResult,
   TdNodeError,
   TdNodeErrors,
   TdNodeList,
   TdNodeRef,
   TdNodeRuntime,
+  TdNodeSwapResult,
   TdPerformance,
+  TdPresetMorphReport,
   TdPreview,
+  TdReadmeReport,
+  TdSaveToxReport,
   TdSerializedNetwork,
   TdTopology,
 } from "./validators.js";

@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { buildPresetMorphScript } from "../layer2/createPresetMorph.js";
-import { buildPayloadScript, parsePythonReport } from "../pythonReport.js";
+import {
+  isMissingEndpoint,
+  missingEndpointError,
+  type TdApiError,
+  type TdMorphPackReadReport,
+  type TdMorphPackWriteReport,
+} from "../../td-client/types.js";
 import { errorResult, guardTd, jsonResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
 import { requireVault } from "./shared.js";
@@ -94,171 +99,6 @@ export interface MorphPackDoc {
   sha256: string;
 }
 
-interface PackReadReport {
-  container?: string;
-  target?: string;
-  target_optype?: string;
-  interpolation?: string;
-  slots?: string[];
-  params_by_slot?: Record<string, Record<string, number>>;
-  container_missing?: boolean;
-  warnings: string[];
-  fatal?: string;
-}
-
-interface UnpackWriteReport {
-  container?: string;
-  target?: string;
-  container_missing?: boolean;
-  slots_written?: string[];
-  slots_skipped?: string[];
-  warnings: string[];
-  fatal?: string;
-}
-
-// Read the existing morph container's presets table + provenance storage.
-// Returns container_missing=true (without fatal) so unpack can build first.
-const PACK_READ_SCRIPT = `
-import json, base64, traceback, ast
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode("utf-8"))
-report = {"warnings": []}
-try:
-    _c = op(_p["container"])
-    if _c is None:
-        report["container_missing"] = True
-    else:
-        report["container"] = _c.path
-        _pres = _c.op("presets")
-        if _pres is None:
-            report["fatal"] = "Container has no 'presets' Table DAT: " + _c.path
-        else:
-            _slots = []
-            _params_by_slot = {}
-            _ncols = _pres.numCols
-            _nrows = _pres.numRows
-            # col 0 = param-name header; data slots are cols 1..N
-            for _ci in range(1, _ncols):
-                _slot = str(_pres[0, _ci].val)
-                if not _slot:
-                    continue
-                _slots.append(_slot)
-                _pmap = {}
-                for _ri in range(1, _nrows):
-                    _pname = str(_pres[_ri, 0].val)
-                    _raw = str(_pres[_ri, _ci].val)
-                    if _pname == "" or _raw == "":
-                        continue
-                    try:
-                        _v = ast.literal_eval(_raw)
-                    except Exception:
-                        try:
-                            _v = float(_raw)
-                        except Exception:
-                            report["warnings"].append("Non-numeric cell skipped: " + _slot + "/" + _pname + "=" + _raw)
-                            continue
-                    if isinstance(_v, bool):
-                        _v = 1.0 if _v else 0.0
-                    elif isinstance(_v, (int, float)):
-                        _v = float(_v)
-                    else:
-                        report["warnings"].append("Non-scalar cell skipped: " + _slot + "/" + _pname)
-                        continue
-                    _pmap[_pname] = _v
-                _params_by_slot[_slot] = _pmap
-            report["slots"] = _slots
-            report["params_by_slot"] = _params_by_slot
-            try:
-                report["target"] = _c.fetch("tdmcp_preset_morph_target", "")
-            except Exception:
-                report["target"] = ""
-            try:
-                _meta = _c.fetch("tdmcp_preset_morph", {})
-                if isinstance(_meta, dict):
-                    report["interpolation"] = _meta.get("interpolation", "linear")
-                else:
-                    report["interpolation"] = "linear"
-            except Exception:
-                report["interpolation"] = "linear"
-            _tgt = report.get("target")
-            if _tgt:
-                _to = op(_tgt)
-                report["target_optype"] = _to.OPType if _to is not None else ""
-            else:
-                report["target_optype"] = ""
-except Exception:
-    report["fatal"] = traceback.format_exc().splitlines()[-1]
-print(json.dumps(report))
-`;
-
-// Write looks into the container's presets Table DAT.
-const UNPACK_WRITE_SCRIPT = `
-import json, base64, traceback
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode("utf-8"))
-report = {"slots_written": [], "slots_skipped": [], "warnings": []}
-try:
-    _c = op(_p["container"])
-    if _c is None:
-        report["container_missing"] = True
-        report["fatal"] = "Container not found after build: " + str(_p["container"])
-    else:
-        report["container"] = _c.path
-        _pres = _c.op("presets")
-        if _pres is None:
-            report["fatal"] = "Container has no 'presets' Table DAT: " + _c.path
-        else:
-            _merge = _p.get("merge", "replace")
-            _looks = _p.get("looks", [])
-            if _merge == "replace":
-                # Drop every data column (keep col 0 = param header).
-                while _pres.numCols > 1:
-                    _pres.deleteCol(_pres.numCols - 1)
-
-            def _header_cols():
-                return [str(_pres[0, _ci].val) for _ci in range(_pres.numCols)]
-
-            def _row_index(_pname):
-                for _ri in range(1, _pres.numRows):
-                    if str(_pres[_ri, 0].val) == _pname:
-                        return _ri
-                _pres.appendRow([_pname])
-                return _pres.numRows - 1
-
-            for _look in _looks:
-                _slot = _look.get("id")
-                _params = _look.get("parameters") or {}
-                if not _slot:
-                    report["slots_skipped"].append("<empty-id>")
-                    continue
-                _hdr = _header_cols()
-                if _slot in _hdr[1:]:
-                    _ci = _hdr.index(_slot)
-                else:
-                    _pres.appendCol([_slot])
-                    _ci = _pres.numCols - 1
-                for _pname, _pval in _params.items():
-                    _ri = _row_index(str(_pname))
-                    _pres[_ri, _ci] = repr(float(_pval))
-                report["slots_written"].append(_slot)
-            try:
-                _tgt = _p.get("target_path")
-                if _tgt:
-                    _c.store("tdmcp_preset_morph_target", _tgt)
-                report["target"] = _c.fetch("tdmcp_preset_morph_target", "")
-            except Exception:
-                report["target"] = ""
-except Exception:
-    report["fatal"] = traceback.format_exc().splitlines()[-1]
-print(json.dumps(report))
-`;
-
-export function buildMorphPackReadScript(payload: object): string {
-  return buildPayloadScript(PACK_READ_SCRIPT, payload);
-}
-
-export function buildMorphPackWriteScript(payload: object): string {
-  return buildPayloadScript(UNPACK_WRITE_SCRIPT, payload);
-}
-
 /** Canonical JSON for sha256: stable key order, blanked sha256 field. */
 function canonicalize(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -287,6 +127,46 @@ function defaultVaultPath(name: string): string {
   return `MorphPacks/${name}.morphpack.json`;
 }
 
+function staleMorphPackEndpointError(err: unknown): TdApiError {
+  return missingEndpointError(
+    "morph_pack requires the typed GET/POST /api/nodes/{path}/morph_pack routes; upgrade or reload the TouchDesigner bridge to version 0.6.15 or newer.",
+    err,
+  );
+}
+
+async function readMorphPackThroughBridge(
+  ctx: ToolContext,
+  containerPath: string,
+): Promise<TdMorphPackReadReport> {
+  try {
+    return await ctx.client.readMorphPack(containerPath);
+  } catch (err) {
+    if (isMissingEndpoint(err)) throw staleMorphPackEndpointError(err);
+    throw err;
+  }
+}
+
+async function writeMorphPackThroughBridge(
+  ctx: ToolContext,
+  containerPath: string,
+  input: {
+    looks: MorphLook[];
+    merge: "replace" | "union";
+    targetPath?: string;
+    buildIfMissing: boolean;
+    parentPath: string;
+    name: string;
+    interpolation: string;
+  },
+): Promise<TdMorphPackWriteReport> {
+  try {
+    return await ctx.client.writeMorphPack(containerPath, input);
+  } catch (err) {
+    if (isMissingEndpoint(err)) throw staleMorphPackEndpointError(err);
+    throw err;
+  }
+}
+
 async function doPack(ctx: ToolContext, args: MorphPackArgs) {
   const v = requireVault(ctx);
   if ("error" in v) return v.error;
@@ -308,11 +188,7 @@ async function doPack(ctx: ToolContext, args: MorphPackArgs) {
   }
 
   return guardTd(
-    async () => {
-      const script = buildMorphPackReadScript({ container: containerPath });
-      const exec = await ctx.client.executePythonScript(script, true);
-      return parsePythonReport<PackReadReport>(exec.stdout);
-    },
+    async () => readMorphPackThroughBridge(ctx, containerPath),
     (report) => {
       if (report.fatal) return errorResult(`Pack read failed: ${report.fatal}`, report);
       if (report.container_missing) {
@@ -435,12 +311,8 @@ async function doUnpack(ctx: ToolContext, args: MorphPackArgs) {
 
   return guardTd(
     async () => {
-      // Probe the container first.
-      const probeScript = buildMorphPackReadScript({ container: containerPath });
-      const probeExec = await ctx.client.executePythonScript(probeScript, true);
-      const probe = parsePythonReport<PackReadReport>(probeExec.stdout);
+      const probe = await readMorphPackThroughBridge(ctx, containerPath);
 
-      // Build the container first if missing (or if a fatal indicates a missing op).
       if (probe.container_missing) {
         if (!effectiveTargetPath) {
           return {
@@ -449,38 +321,19 @@ async function doUnpack(ctx: ToolContext, args: MorphPackArgs) {
             warnings,
             slots_written: [],
             slots_skipped: [],
-          } satisfies UnpackWriteReport;
+          } satisfies TdMorphPackWriteReport;
         }
-        const buildScript = buildPresetMorphScript({
-          action: "build",
-          parent_path: args.parent,
-          name: containerName,
-          target_path: effectiveTargetPath,
-          interpolation,
-        });
-        const buildExec = await ctx.client.executePythonScript(buildScript, true);
-        const buildReport = parsePythonReport<{ fatal?: string; warnings?: string[] }>(
-          buildExec.stdout,
-        );
-        if (buildReport.fatal) {
-          return {
-            fatal: `Container build failed: ${buildReport.fatal}`,
-            warnings,
-            slots_written: [],
-            slots_skipped: [],
-          } satisfies UnpackWriteReport;
-        }
-        if (buildReport.warnings) warnings.push(...buildReport.warnings);
       }
 
-      const writeScript = buildMorphPackWriteScript({
-        container: containerPath,
+      const writeReport = await writeMorphPackThroughBridge(ctx, containerPath, {
         merge: args.merge,
         looks,
-        target_path: effectiveTargetPath || undefined,
+        targetPath: effectiveTargetPath || undefined,
+        buildIfMissing: Boolean(probe.container_missing),
+        parentPath: args.parent,
+        name: containerName,
+        interpolation,
       });
-      const writeExec = await ctx.client.executePythonScript(writeScript, true);
-      const writeReport = parsePythonReport<UnpackWriteReport>(writeExec.stdout);
       writeReport.warnings = [...warnings, ...(writeReport.warnings ?? [])];
       return writeReport;
     },

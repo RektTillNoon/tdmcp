@@ -50,20 +50,13 @@ function withVault(fn: (vault: Vault) => Promise<void>): Promise<void> {
   );
 }
 
-/** Override /api/exec to return a SaveComponentReport. */
+/** Override the typed .tox export route to return a save report. */
 function mockSaveReport(report: Record<string, unknown>): void {
   server.use(
-    http.post(`${TD_BASE}/api/exec`, () =>
-      HttpResponse.json({ ok: true, data: { result: null, stdout: JSON.stringify(report) } }),
+    http.post(`${TD_BASE}/api/projects/:seg/tox`, () =>
+      HttpResponse.json({ ok: true, data: report }),
     ),
   );
-}
-
-/** Decode the base64 payload out of the captured exec script. */
-function decodePayloadFromScript(capturedScript: string): Record<string, unknown> {
-  const match = /b64decode\("([^"]+)"\)/.exec(capturedScript);
-  if (!match?.[1]) throw new Error("No b64 payload found in script");
-  return JSON.parse(Buffer.from(match[1], "base64").toString("utf8")) as Record<string, unknown>;
 }
 
 const GOOD_REPORT = {
@@ -91,15 +84,13 @@ describe("saveComponentToVaultImpl", () => {
 
   it("sends comp_path and vault-resolved tox_path in the bridge payload", async () => {
     await withVault(async (vault) => {
-      let capturedScript = "";
+      let pathname = "";
+      let body: unknown;
       server.use(
-        http.post(`${TD_BASE}/api/exec`, async ({ request }) => {
-          const body = (await request.json()) as { script: string };
-          capturedScript = body.script ?? "";
-          return HttpResponse.json({
-            ok: true,
-            data: { result: null, stdout: JSON.stringify(GOOD_REPORT) },
-          });
+        http.post(`${TD_BASE}/api/projects/:seg/tox`, async ({ request }) => {
+          pathname = new URL(request.url).pathname;
+          body = await request.json();
+          return HttpResponse.json({ ok: true, data: GOOD_REPORT });
         }),
       );
 
@@ -114,8 +105,9 @@ describe("saveComponentToVaultImpl", () => {
 
       expect(result.isError).toBeFalsy();
 
-      const payload = decodePayloadFromScript(capturedScript);
-      expect(payload.comp).toBe("/project1/myComp");
+      expect(pathname).toBe(`/api/projects/${encodeURIComponent("/project1/myComp")}/tox`);
+      const payload = body as { tox_path: string; create_folders: boolean };
+      expect(payload.create_folders).toBe(true);
       // tox path must be inside the vault and end with .tox
       const toxPath = payload.tox_path as string;
       expect(toxPath).toContain("Components");
@@ -126,7 +118,14 @@ describe("saveComponentToVaultImpl", () => {
 
   it("happy path: saves .tox and writes a vault note with frontmatter", async () => {
     await withVault(async (vault) => {
+      let execCalled = false;
       mockSaveReport(GOOD_REPORT);
+      server.use(
+        http.post(`${TD_BASE}/api/exec`, () => {
+          execCalled = true;
+          return HttpResponse.error();
+        }),
+      );
 
       const result = await saveComponentToVaultImpl(ctxWith(vault), {
         comp_path: "/project1/myComp",
@@ -169,6 +168,7 @@ describe("saveComponentToVaultImpl", () => {
       const text = textOf(result);
       expect(text).toContain("myComp.tox");
       expect(text).toContain("12345 bytes");
+      expect(execCalled).toBe(false);
     });
   });
 
@@ -242,30 +242,33 @@ describe("saveComponentToVaultImpl", () => {
     });
   });
 
-  it("auto_tag: true unions heuristic tags from a child-capture pass into the note", async () => {
+  it("auto_tag: true unions heuristic tags from a typed serializer pass into the note", async () => {
     await withVault(async (vault) => {
-      // First /api/exec call → SaveComponentReport (.tox save).
-      // Second /api/exec call → child capture report (for auto_tag).
-      let call = 0;
+      mockSaveReport(GOOD_REPORT);
+      let serializeCalls = 0;
+      let execCalled = false;
       server.use(
-        http.post(`${TD_BASE}/api/exec`, () => {
-          call += 1;
-          const payload =
-            call === 1
-              ? GOOD_REPORT
-              : {
-                  comp: "/project1/myComp",
-                  nodes: [
-                    { name: "noise1", type: "noiseTOP" },
-                    { name: "blur1", type: "blurTOP" },
-                  ],
-                  connections: [{ from: "noise1", to: "blur1" }],
-                  warnings: [],
-                };
+        http.post(`${TD_BASE}/api/serialize`, () => {
+          serializeCalls += 1;
           return HttpResponse.json({
             ok: true,
-            data: { result: null, stdout: JSON.stringify(payload) },
+            data: {
+              root: "/project1/myComp",
+              nodes: [
+                { name: "noise1", type: "noiseTOP", inputs: [] },
+                {
+                  name: "blur1",
+                  type: "blurTOP",
+                  inputs: [{ from: "noise1", out_index: 0, in_index: 0 }],
+                },
+              ],
+              warnings: [],
+            },
           });
+        }),
+        http.post(`${TD_BASE}/api/exec`, () => {
+          execCalled = true;
+          return HttpResponse.error();
         }),
       );
 
@@ -287,19 +290,19 @@ describe("saveComponentToVaultImpl", () => {
       const note = vault.readNote("Components/myComp.md");
       const tags = note.data.tags as string[];
       expect(tags).toEqual(expect.arrayContaining(["custom", "post-fx"]));
+      expect(serializeCalls).toBe(1);
+      expect(execCalled).toBe(false);
     });
   });
 
   it("auto_tag default (false) does not call a second exec and leaves tags untouched", async () => {
     await withVault(async (vault) => {
       let call = 0;
+      mockSaveReport(GOOD_REPORT);
       server.use(
         http.post(`${TD_BASE}/api/exec`, () => {
           call += 1;
-          return HttpResponse.json({
-            ok: true,
-            data: { result: null, stdout: JSON.stringify(GOOD_REPORT) },
-          });
+          return HttpResponse.error();
         }),
       );
 
@@ -312,7 +315,7 @@ describe("saveComponentToVaultImpl", () => {
         thumbnail: false,
       });
       expect(result.isError).toBeFalsy();
-      expect(call).toBe(1);
+      expect(call).toBe(0);
       const data = jsonOf<{ auto_tags?: unknown }>(result);
       expect(data.auto_tags).toBeUndefined();
       const note = vault.readNote("Components/myComp.md");

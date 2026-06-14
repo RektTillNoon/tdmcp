@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { parseSetlist } from "../../automation/setlistSchema.js";
+import { isMissingEndpoint, missingEndpointError, TdApiError } from "../../td-client/types.js";
 import { buildNote } from "../../vault/frontmatter.js";
-import { buildPayloadScript, parsePythonReport } from "../pythonReport.js";
 import { errorResult, guardTd, jsonResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
 import { requireVault } from "./shared.js";
@@ -33,37 +33,92 @@ interface SetlistReport {
   fatal?: string;
 }
 
-// Read cues from the COMP's storage (key 'tdmcp_cues', set by manage_cue) and
-// optionally the project-level tempo. Cue order is sorted alphabetically (same
-// as manage_cue's list action) so the exported note is deterministic.
-const READ_CUES_SCRIPT = `
-import json, base64, traceback
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode("utf-8"))
-KEY = "tdmcp_cues"
-report = {"comp": _p["comp"], "cues": [], "tempo": None, "warnings": []}
-try:
-    _c = op(_p["comp"])
-    if _c is None:
-        report["fatal"] = "COMP not found: " + _p["comp"]
-    elif not hasattr(_c, "customPars"):
-        report["fatal"] = _p["comp"] + " is not a COMP (no custom parameters)."
-    else:
-        _store = dict(_c.fetch(KEY, {}))
-        for _name in sorted(_store.keys()):
-            _params = _store[_name]
-            if not isinstance(_params, dict):
-                report["warnings"].append("Cue '" + _name + "' has unexpected storage shape — skipped.")
-                continue
-            report["cues"].append({"name": _name, "params": _params})
-        if _p.get("include_tempo"):
-            try:
-                report["tempo"] = float(op('/').time.tempo)
-            except Exception:
-                report["warnings"].append("Could not read project tempo.")
-except Exception:
-    report["fatal"] = traceback.format_exc().splitlines()[-1]
-print(json.dumps(report))
-`;
+interface StorageReport {
+  ok: boolean;
+  data?: Record<string, unknown> | null;
+  error?: string;
+  warnings?: string[];
+}
+
+interface CueParseResult {
+  cues: CueEntry[];
+  warnings: string[];
+}
+
+// manage_cue stores cues under this COMP storage key as { cueName: { parName: value } }.
+const CUES_KEY = "tdmcp_cues";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseCueStorage(value: unknown): CueParseResult | string {
+  if (value === undefined || value === null) return { cues: [], warnings: [] };
+  if (!isRecord(value)) return "cue storage is not an object";
+
+  const cues: CueEntry[] = [];
+  const warnings: string[] = [];
+  for (const name of Object.keys(value).sort()) {
+    const params = value[name];
+    if (!isRecord(params)) {
+      warnings.push(`Cue ${JSON.stringify(name)} has unexpected storage shape; skipped.`);
+      continue;
+    }
+    cues.push({ name, params });
+  }
+  return { cues, warnings };
+}
+
+function readCueStorage(report: StorageReport): CueParseResult | string {
+  if (!report.ok) {
+    if (/key not found/.test(report.error ?? "")) return { cues: [], warnings: [] };
+    return report.error ?? "Unknown bridge storage error";
+  }
+  const parsed = parseCueStorage(report.data?.[CUES_KEY]);
+  if (typeof parsed === "string") return parsed;
+  return { cues: parsed.cues, warnings: [...(report.warnings ?? []), ...parsed.warnings] };
+}
+
+async function readStorage(ctx: ToolContext, target: string): Promise<StorageReport> {
+  try {
+    return await ctx.client.manageComponentStorage(target, "get", CUES_KEY);
+  } catch (err) {
+    if (isMissingEndpoint(err)) {
+      const suffix = err instanceof Error ? `: ${err.message}` : "";
+      throw missingEndpointError(
+        `export_setlist_to_vault requires the typed POST /api/storage route; upgrade or reload the installed TouchDesigner bridge${suffix}`,
+        err,
+      );
+    }
+    throw err;
+  }
+}
+
+async function readTempo(ctx: ToolContext): Promise<{ tempo: number | null; warnings: string[] }> {
+  let info: Awaited<ReturnType<ToolContext["client"]["getSystemInfo"]>>;
+  try {
+    info = await ctx.client.getSystemInfo(["tempo"]);
+  } catch (err) {
+    if (isMissingEndpoint(err)) {
+      const suffix = err instanceof Error ? `: ${err.message}` : "";
+      throw missingEndpointError(
+        `export_setlist_to_vault requires the tempo-capable typed GET /api/system route; upgrade or reload the installed TouchDesigner bridge${suffix}`,
+        err,
+      );
+    }
+    throw err;
+  }
+
+  if (!Object.hasOwn(info, "tempo")) {
+    throw new TdApiError(
+      "export_setlist_to_vault requires the tempo-capable typed GET /api/system route; upgrade or reload the installed TouchDesigner bridge",
+    );
+  }
+  if (typeof info.tempo === "number" && Number.isFinite(info.tempo)) {
+    return { tempo: info.tempo, warnings: [] };
+  }
+  return { tempo: null, warnings: ["Could not read project tempo."] };
+}
 
 function safeName(name: string): string {
   // Produce a filesystem-safe slug that still looks readable.
@@ -135,12 +190,26 @@ export async function exportSetlistToVaultImpl(
 
   return guardTd(
     async () => {
-      const script = buildPayloadScript(READ_CUES_SCRIPT, {
+      const storage = await readStorage(ctx, args.target);
+      const parsed = readCueStorage(storage);
+      if (typeof parsed === "string") {
+        return {
+          comp: args.target,
+          cues: [],
+          tempo: null,
+          warnings: storage.warnings ?? [],
+          fatal: parsed,
+        } satisfies SetlistReport;
+      }
+      const tempo = args.include_tempo
+        ? await readTempo(ctx)
+        : { tempo: null, warnings: [] as string[] };
+      return {
         comp: args.target,
-        include_tempo: args.include_tempo,
-      });
-      const exec = await ctx.client.executePythonScript(script, true);
-      return parsePythonReport<SetlistReport>(exec.stdout);
+        cues: parsed.cues,
+        tempo: tempo.tempo,
+        warnings: [...parsed.warnings, ...tempo.warnings],
+      } satisfies SetlistReport;
     },
     (report) => {
       if (report.fatal) {
@@ -192,7 +261,7 @@ export const registerExportSetlistToVault: ToolRegistrar = (server, ctx) => {
     {
       title: "Export setlist to vault",
       description:
-        "Serialize the current cues stored on a COMP (manage_cue snapshots, keyed 'tdmcp_cues') into a setlist note in the Obsidian vault, so a live-built show can be round-tripped into the vault library as a git-diffable setlist. The note frontmatter `tracks` array matches what import_setlist expects — each cue becomes a track with its title and optional bpm, ready for a recipe id to be added by hand. Re-import the note later with import_setlist to rebuild the visuals. Requires a configured TDMCP_VAULT_PATH.",
+        "Serialize the current cues stored on a COMP (manage_cue snapshots, keyed 'tdmcp_cues') into a setlist note in the Obsidian vault using typed COMP storage and system tempo reads, so a live-built show can be round-tripped into the vault library as a git-diffable setlist. The note frontmatter `tracks` array matches what import_setlist expects — each cue becomes a track with its title and optional bpm, ready for a recipe id to be added by hand. Re-import the note later with import_setlist to rebuild the visuals. Requires a configured TDMCP_VAULT_PATH.",
       inputSchema: exportSetlistToVaultSchema.shape,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },

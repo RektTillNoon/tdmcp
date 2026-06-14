@@ -47,11 +47,47 @@ function withVault(fn: (vault: Vault) => Promise<void>): Promise<void> {
   );
 }
 
-function mockExec(report: Record<string, unknown>): void {
+function mockStorageGet(value: unknown, warnings: string[] = []): void {
   server.use(
-    http.post(`${TD_BASE}/api/exec`, () =>
-      HttpResponse.json({ ok: true, data: { result: null, stdout: JSON.stringify(report) } }),
-    ),
+    http.post(`${TD_BASE}/api/storage`, async ({ request }) => {
+      const body = (await request.json()) as { action: string; key?: string };
+      if (body.action !== "get" || body.key !== "tdmcp_presets") {
+        return HttpResponse.json({ ok: true, data: { ok: false, error: "unexpected request" } });
+      }
+      return HttpResponse.json({
+        ok: true,
+        data: { ok: true, data: { tdmcp_presets: value }, warnings },
+      });
+    }),
+  );
+}
+
+function mockStorageImport(existing: unknown, writes: unknown[]): void {
+  server.use(
+    http.post(`${TD_BASE}/api/storage`, async ({ request }) => {
+      const body = (await request.json()) as {
+        action: string;
+        key?: string;
+        value?: unknown;
+      };
+      if (body.key !== "tdmcp_presets") {
+        return HttpResponse.json({ ok: true, data: { ok: false, error: "unexpected key" } });
+      }
+      if (body.action === "get") {
+        return HttpResponse.json({
+          ok: true,
+          data: { ok: true, data: { tdmcp_presets: existing }, warnings: [] },
+        });
+      }
+      if (body.action === "set") {
+        writes.push(body.value);
+        return HttpResponse.json({
+          ok: true,
+          data: { ok: true, data: { tdmcp_presets: body.value }, warnings: [] },
+        });
+      }
+      return HttpResponse.json({ ok: true, data: { ok: false, error: "unexpected action" } });
+    }),
   );
 }
 
@@ -67,7 +103,7 @@ describe("syncPresetsVaultImpl", () => {
 
   it("export errors when the COMP has no stored presets", async () => {
     await withVault(async (vault) => {
-      mockExec({ comp: "/project1", presets: {} });
+      mockStorageGet({});
       const result = await syncPresetsVaultImpl(ctxWith(vault), {
         action: "export",
         comp_path: "/project1",
@@ -79,15 +115,20 @@ describe("syncPresetsVaultImpl", () => {
 
   it("export writes a Presets/<comp>.md note with the preset JSON", async () => {
     await withVault(async (vault) => {
-      mockExec({
-        comp: "/project1",
-        presets: { warm: { level: 0.8 }, cool: { level: 0.2 } },
-      });
+      let execHits = 0;
+      mockStorageGet({ warm: { level: 0.8 }, cool: { level: 0.2 } });
+      server.use(
+        http.post(`${TD_BASE}/api/exec`, () => {
+          execHits += 1;
+          return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
+        }),
+      );
       const result = await syncPresetsVaultImpl(ctxWith(vault), {
         action: "export",
         comp_path: "/project1",
       });
       expect(result.isError).toBeFalsy();
+      expect(execHits).toBe(0);
       expect(vault.exists("Presets/project1.md")).toBe(true);
       const data = jsonOf<{ presets: string[] }>(result);
       expect(data.presets).toEqual(expect.arrayContaining(["warm", "cool"]));
@@ -109,13 +150,46 @@ describe("syncPresetsVaultImpl", () => {
     await withVault(async (vault) => {
       const note = `Presets.\n\n\`\`\`json tdmcp-presets\n${JSON.stringify({ warm: { level: 0.8 } }, null, 2)}\n\`\`\`\n`;
       vault.write("Presets/project1.md", note);
-      mockExec({ comp: "/project1", imported: ["warm"], presets: ["warm"] });
+      const writes: unknown[] = [];
+      let execHits = 0;
+      mockStorageImport({ cool: { level: 0.2 } }, writes);
+      server.use(
+        http.post(`${TD_BASE}/api/exec`, () => {
+          execHits += 1;
+          return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
+        }),
+      );
       const result = await syncPresetsVaultImpl(ctxWith(vault), {
         action: "import",
         comp_path: "/project1",
       });
       expect(result.isError).toBeFalsy();
+      expect(execHits).toBe(0);
+      expect(writes).toEqual([{ cool: { level: 0.2 }, warm: { level: 0.8 } }]);
       expect(textOf(result)).toContain("Imported 1 preset(s)");
+      const data = jsonOf<{ imported: string[]; presets: string[] }>(result);
+      expect(data.imported).toEqual(["warm"]);
+      expect(data.presets).toEqual(["cool", "warm"]);
+    });
+  });
+
+  it("reports stale bridge when /api/storage is missing and never calls exec", async () => {
+    await withVault(async (vault) => {
+      let execHits = 0;
+      server.use(
+        http.post(`${TD_BASE}/api/exec`, () => {
+          execHits += 1;
+          return HttpResponse.json({ ok: true, data: { result: null, stdout: "{}" } });
+        }),
+      );
+      const result = await syncPresetsVaultImpl(ctxWith(vault), {
+        action: "export",
+        comp_path: "/project1",
+      });
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain("POST /api/storage");
+      expect(textOf(result)).toContain("upgrade or reload");
+      expect(execHits).toBe(0);
     });
   });
 });

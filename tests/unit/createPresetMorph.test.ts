@@ -1,42 +1,29 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { describe, expect, it, vi } from "vitest";
+import { HttpResponse, http } from "msw";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { KnowledgeBase } from "../../src/knowledge/index.js";
+import { RecipeLibrary } from "../../src/recipes/loader.js";
+import { TouchDesignerClient } from "../../src/td-client/touchDesignerClient.js";
 import {
-  buildPresetMorphScript,
   createPresetMorphImpl,
   createPresetMorphSchema,
-  normalizeWeights,
 } from "../../src/tools/layer2/createPresetMorph.js";
-import { MORPH_HOOK } from "../../src/tools/layer2/manageCue.js";
 import type { ToolContext } from "../../src/tools/types.js";
 import { silentLogger } from "../../src/utils/logger.js";
+import { makeTdServer, TD_BASE } from "../helpers/tdMock.js";
 
-interface Payload {
-  action: string;
-  parent_path: string;
-  name: string;
-  target_path?: string;
-  include?: string[];
-  slot?: string;
-  weights?: Record<string, number>;
-  morph_seconds: number;
-  quantize: string;
-  interpolation: string;
-  morph_text: string;
-}
+const server = makeTdServer();
+beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+afterEach(() => server.resetHandlers());
+afterAll(() => server.close());
 
-function decodePayload(script: string): Payload {
-  const b64 = /b64decode\("([^"]+)"\)/.exec(script)?.[1];
-  if (b64 === undefined) throw new Error("no base64 payload found in script");
-  return JSON.parse(Buffer.from(b64, "base64").toString("utf8")) as Payload;
-}
-
-type ExecMock = ReturnType<typeof vi.fn<(script: string, captureStdout?: boolean) => unknown>>;
-
-function fakeCtx(exec: ExecMock): ToolContext {
+function makeCtx(): ToolContext {
   return {
-    client: { executePythonScript: exec },
+    client: new TouchDesignerClient({ baseUrl: TD_BASE, timeoutMs: 2000 }),
+    knowledge: new KnowledgeBase(),
+    recipes: new RecipeLibrary(),
     logger: silentLogger,
-  } as unknown as ToolContext;
+  };
 }
 
 function textOf(result: CallToolResult): string {
@@ -46,212 +33,153 @@ function textOf(result: CallToolResult): string {
     .join("\n");
 }
 
-const reportMock = (over: Record<string, unknown>): ExecMock =>
-  vi.fn(async (_script: string, _capture?: boolean) => ({
-    stdout: JSON.stringify({
-      action: "build",
-      container: "/project1/preset_morph",
-      target: "/raymarch1",
-      warnings: [],
-      ...over,
-    }),
-  }));
+function jsonOf<T = Record<string, unknown>>(result: CallToolResult): T {
+  const m = /```json\n([\s\S]*?)\n```/.exec(textOf(result));
+  return JSON.parse(m?.[1] ?? "{}") as T;
+}
 
-const DEFAULTS = {
-  parent_path: "/project1",
-  name: "preset_morph",
-  morph_seconds: 0,
-  quantize: "off" as const,
-  interpolation: "linear" as const,
-};
+function ok(data: unknown) {
+  return HttpResponse.json({ ok: true, data });
+}
 
-describe("buildPresetMorphScript", () => {
-  it("embeds the topology operators + target + MORPH_HOOK in the payload/template", () => {
-    const script = buildPresetMorphScript({
-      action: "build",
-      parent_path: "/project1",
-      name: "preset_morph",
-      target_path: "/raymarch1",
-      morph_seconds: 0,
-      quantize: "off",
-      interpolation: "linear",
-      morph_text: MORPH_HOOK,
-    });
-    // The Python template carries the topology op-types and the JSON payload carries target_path.
-    for (const opType of [
-      "td.baseCOMP",
-      "td.tableDAT",
-      "td.datToCHOP",
-      "td.lagCHOP",
-      "td.lookupCHOP",
-      "td.scriptCHOP",
-      "td.nullCHOP",
-      "td.executeDAT",
-    ]) {
-      expect(script).toContain(opType);
-    }
-    const payload = decodePayload(script);
-    expect(payload.target_path).toBe("/raymarch1");
-    expect(payload.morph_text).toBe(MORPH_HOOK);
-  });
-});
-
-describe("normalizeWeights", () => {
-  it("clips negatives and normalizes to sum 1", () => {
-    const out = normalizeWeights({ a: 0.5, b: 0.5, c: -1 });
-    expect(out.c).toBe(0);
-    expect((out.a ?? 0) + (out.b ?? 0)).toBeCloseTo(1, 6);
-    expect(out.a).toBeCloseTo(0.5, 6);
-    expect(out.b).toBeCloseTo(0.5, 6);
-  });
-
-  it("leaves an all-zero vector at zero (no division by zero)", () => {
-    const out = normalizeWeights({ a: 0, b: -2 });
-    expect(out.a).toBe(0);
-    expect(out.b).toBe(0);
-  });
-});
-
-describe("createPresetMorphImpl — schema", () => {
+describe("createPresetMorphSchema", () => {
   it("applies defaults", () => {
-    const parsed = createPresetMorphSchema.parse({});
+    const parsed = createPresetMorphSchema.parse({ target_path: "/project1/noise1" });
     expect(parsed.action).toBe("build");
     expect(parsed.parent_path).toBe("/project1");
     expect(parsed.name).toBe("preset_morph");
-    expect(parsed.morph_seconds).toBe(0);
     expect(parsed.quantize).toBe("off");
     expect(parsed.interpolation).toBe("linear");
   });
 });
 
-describe("createPresetMorphImpl — build", () => {
-  it("calls executePythonScript with the target_path in the payload and returns structured content", async () => {
-    const exec = reportMock({ action: "build", slots: [], interpolation: "linear" });
-    const result = await createPresetMorphImpl(fakeCtx(exec), {
-      ...DEFAULTS,
+describe("createPresetMorphImpl", () => {
+  it("builds through the typed preset_morph endpoint and never calls exec", async () => {
+    let body: unknown;
+    let execHits = 0;
+    server.use(
+      http.post(`${TD_BASE}/api/preset_morph`, async ({ request }) => {
+        body = await request.json();
+        return ok({
+          action: "build",
+          container: "/project1/preset_morph",
+          target: "/project1/noise1",
+          slots: [],
+          interpolation: "cosine",
+          warnings: [],
+        });
+      }),
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execHits++;
+        return ok({ result: null, stdout: "" });
+      }),
+    );
+
+    const result = await createPresetMorphImpl(makeCtx(), {
       action: "build",
-      target_path: "/raymarch1",
+      parent_path: "/project1",
+      name: "preset_morph",
+      target_path: "/project1/noise1",
+      morph_seconds: 0,
+      quantize: "off",
+      interpolation: "cosine",
     });
+
     expect(result.isError).toBeFalsy();
-    expect(exec).toHaveBeenCalledTimes(1);
-    const script = exec.mock.calls[0]?.[0];
-    if (typeof script !== "string") throw new Error("no script");
-    const payload = decodePayload(script);
-    expect(payload.target_path).toBe("/raymarch1");
-    expect(textOf(result)).toContain("Built preset morph");
-  });
-
-  it("rejects build without target_path before touching the bridge", async () => {
-    const exec = vi.fn();
-    const result = await createPresetMorphImpl(fakeCtx(exec), { ...DEFAULTS, action: "build" });
-    expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain("target_path");
-    expect(exec).not.toHaveBeenCalled();
-  });
-});
-
-describe("createPresetMorphImpl — store", () => {
-  it("forwards slot, target_path, and include filter", async () => {
-    const exec = reportMock({
-      action: "store",
-      slot: "dawn",
-      target: "/raymarch1",
-      captured: ["Speed", "Hue"],
-      skipped: [],
-      slots: ["dawn"],
-    });
-    const result = await createPresetMorphImpl(fakeCtx(exec), {
-      ...DEFAULTS,
-      action: "store",
-      target_path: "/raymarch1",
-      slot: "dawn",
-      include: ["Speed", "Hue"],
-    });
-    expect(result.isError).toBeFalsy();
-    const script = exec.mock.calls[0]?.[0];
-    if (typeof script !== "string") throw new Error("no script");
-    const payload = decodePayload(script);
-    expect(payload.slot).toBe("dawn");
-    expect(payload.target_path).toBe("/raymarch1");
-    expect(payload.include).toEqual(["Speed", "Hue"]);
-    expect(textOf(result)).toContain('Stored preset "dawn"');
-  });
-
-  it("store without slot returns isError and never calls the bridge", async () => {
-    const exec = vi.fn();
-    const result = await createPresetMorphImpl(fakeCtx(exec), {
-      ...DEFAULTS,
-      action: "store",
-      target_path: "/raymarch1",
-    });
-    expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain("slot");
-    expect(exec).not.toHaveBeenCalled();
-  });
-});
-
-describe("createPresetMorphImpl — set_weights", () => {
-  it("clips negatives + normalizes client-side before sending", async () => {
-    const exec = reportMock({
-      action: "set_weights",
-      weights: { a: 0.5, b: 0.5, c: 0 },
-      slots: ["a", "b", "c"],
-    });
-    await createPresetMorphImpl(fakeCtx(exec), {
-      ...DEFAULTS,
-      action: "set_weights",
-      weights: { a: 0.5, b: 0.5, c: -1 },
-    });
-    const script = exec.mock.calls[0]?.[0];
-    if (typeof script !== "string") throw new Error("no script");
-    const payload = decodePayload(script);
-    expect(payload.weights).toBeDefined();
-    const w = payload.weights as Record<string, number>;
-    expect(w.c).toBe(0);
-    expect((w.a ?? 0) + (w.b ?? 0)).toBeCloseTo(1, 6);
-  });
-});
-
-describe("createPresetMorphImpl — recall", () => {
-  it("forwards morph_seconds and quantize; payload carries MORPH_HOOK", async () => {
-    const exec = reportMock({
-      action: "recall",
-      slot: "dawn",
-      restored: ["Speed"],
-      morph_seconds: 1.0,
-      quantize: "beat",
-      scheduled_in: 0.42,
-    });
-    const result = await createPresetMorphImpl(fakeCtx(exec), {
-      ...DEFAULTS,
-      action: "recall",
-      slot: "dawn",
-      morph_seconds: 1.0,
-      quantize: "beat",
-    });
-    expect(result.isError).toBeFalsy();
-    const script = exec.mock.calls[0]?.[0];
-    if (typeof script !== "string") throw new Error("no script");
-    const payload = decodePayload(script);
-    expect(payload.morph_seconds).toBe(1.0);
-    expect(payload.quantize).toBe("beat");
-    expect(payload.morph_text).toBe(MORPH_HOOK);
-    const text = textOf(result);
-    expect(text).toContain('"dawn"');
-    expect(text).toContain("next beat");
-  });
-});
-
-describe("createPresetMorphImpl — TD-down friendly error", () => {
-  it("surfaces a friendly error when the bridge throws and returns isError", async () => {
-    const exec: ExecMock = vi.fn(async () => {
-      throw new Error("connect ECONNREFUSED 127.0.0.1:9980");
-    });
-    const result = await createPresetMorphImpl(fakeCtx(exec), {
-      ...DEFAULTS,
+    expect(execHits).toBe(0);
+    expect(body).toEqual({
       action: "build",
-      target_path: "/raymarch1",
+      parent_path: "/project1",
+      name: "preset_morph",
+      target_path: "/project1/noise1",
+      include: null,
+      slot: null,
+      weights: null,
+      morph_seconds: 0,
+      quantize: "off",
+      interpolation: "cosine",
     });
+    expect(textOf(result)).toContain("Built preset morph /project1/preset_morph");
+  });
+
+  it("normalizes set_weights before posting to the typed endpoint", async () => {
+    let body = {} as { weights?: Record<string, number> };
+    server.use(
+      http.post(`${TD_BASE}/api/preset_morph`, async ({ request }) => {
+        body = (await request.json()) as { weights?: Record<string, number> };
+        return ok({
+          action: "set_weights",
+          container: "/project1/preset_morph",
+          slots: ["dim", "bright"],
+          weights: body.weights,
+          warnings: [],
+        });
+      }),
+    );
+
+    const result = await createPresetMorphImpl(makeCtx(), {
+      action: "set_weights",
+      parent_path: "/project1",
+      name: "preset_morph",
+      weights: { dim: 2, bright: -1, extra: 2 },
+      morph_seconds: 0,
+      quantize: "off",
+      interpolation: "linear",
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(body.weights?.dim).toBe(0.5);
+    expect(body.weights?.bright).toBe(0);
+    expect(body.weights?.extra).toBe(0.5);
+    expect(jsonOf<{ weights: Record<string, number> }>(result).weights.dim).toBe(0.5);
+  });
+
+  it("reports a stale bridge when the typed route is missing and never falls back to exec", async () => {
+    let execHits = 0;
+    server.use(
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execHits++;
+        return ok({ result: null, stdout: "" });
+      }),
+    );
+
+    const result = await createPresetMorphImpl(makeCtx(), {
+      action: "list",
+      parent_path: "/project1",
+      name: "preset_morph",
+      morph_seconds: 0,
+      quantize: "off",
+      interpolation: "linear",
+    });
+
     expect(result.isError).toBe(true);
+    expect(execHits).toBe(0);
+    expect(textOf(result)).toContain("POST /api/preset_morph");
+    expect(textOf(result)).toContain("0.6.16");
+  });
+
+  it("rejects reserved slot names before touching TouchDesigner", async () => {
+    let routeHits = 0;
+    server.use(
+      http.post(`${TD_BASE}/api/preset_morph`, () => {
+        routeHits++;
+        return ok({ action: "store", warnings: [] });
+      }),
+    );
+
+    const result = await createPresetMorphImpl(makeCtx(), {
+      action: "store",
+      parent_path: "/project1",
+      name: "preset_morph",
+      target_path: "/project1/noise1",
+      slot: "param",
+      morph_seconds: 0,
+      quantize: "off",
+      interpolation: "linear",
+    });
+
+    expect(result.isError).toBe(true);
+    expect(routeHits).toBe(0);
+    expect(textOf(result)).toContain("reserved slot name");
   });
 });

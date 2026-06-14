@@ -127,6 +127,8 @@ class RoutingTests(unittest.TestCase):
             "component_inspect": ac.component_inspect_service,
             "storage": ac.storage_service,
             "runtime": ac.runtime_service,
+            "readme": ac.readme_service,
+            "tox": ac.tox_service,
         }
         ac.api_service = mock.MagicMock(name="api_service")
         ac.batch_service = mock.MagicMock(name="batch_service")
@@ -136,6 +138,8 @@ class RoutingTests(unittest.TestCase):
         ac.component_inspect_service = mock.MagicMock(name="component_inspect_service")
         ac.storage_service = mock.MagicMock(name="storage_service")
         ac.runtime_service = mock.MagicMock(name="runtime_service")
+        ac.readme_service = mock.MagicMock(name="readme_service")
+        ac.tox_service = mock.MagicMock(name="tox_service")
 
     def tearDown(self):
         ac.api_service = self._saved["api"]
@@ -146,6 +150,8 @@ class RoutingTests(unittest.TestCase):
         ac.component_inspect_service = self._saved["component_inspect"]
         ac.storage_service = self._saved["storage"]
         ac.runtime_service = self._saved["runtime"]
+        ac.readme_service = self._saved["readme"]
+        ac.tox_service = self._saved["tox"]
         _clear_exec_env()
         _clear_token_env()
 
@@ -179,7 +185,20 @@ class RoutingTests(unittest.TestCase):
 
     def test_serialize_dispatch(self):
         ac._route("POST", "/api/serialize", {}, {"path": "/project1", "max_nodes": 20})
-        ac.serialize_service.serialize_network.assert_called_once_with("/project1", 20)
+        ac.serialize_service.serialize_network.assert_called_once_with(
+            "/project1", 20, include_defaults=False
+        )
+
+    def test_serialize_dispatch_include_defaults(self):
+        ac._route(
+            "POST",
+            "/api/serialize",
+            {},
+            {"path": "/project1", "max_nodes": 20, "include_defaults": True},
+        )
+        ac.serialize_service.serialize_network.assert_called_once_with(
+            "/project1", 20, include_defaults=True
+        )
 
     def test_component_inspect_dispatch(self):
         ac._route(
@@ -238,6 +257,59 @@ class RoutingTests(unittest.TestCase):
         )
         ac.api_service.call_method.assert_called_once_with("/project1/geo1", "cook", [1], {"force": True})
 
+    def test_node_duplicate_dispatch(self):
+        ac._route(
+            "POST",
+            "/api/nodes/project1/noise1/duplicate",
+            {},
+            {"name": "noise_copy", "parent_path": "/project2"},
+        )
+        ac.api_service.duplicate_node.assert_called_once_with(
+            "/project1/noise1", name="noise_copy", parent_path="/project2"
+        )
+
+    def test_node_swap_dispatch(self):
+        ac._route(
+            "POST",
+            "/api/nodes/project1/noise1/swap",
+            {},
+            {"new_type": "rampTOP", "preserve_parameters": False},
+        )
+        ac.api_service.swap_operator.assert_called_once_with(
+            "/project1/noise1", "rampTOP", preserve_parameters=False
+        )
+
+    def test_node_morph_pack_read_dispatch(self):
+        ac._route("GET", "/api/nodes/project1/warm_room/morph_pack", {}, {})
+        ac.api_service.read_morph_pack.assert_called_once_with("/project1/warm_room")
+
+    def test_node_morph_pack_write_dispatch(self):
+        looks = [{"id": "dim", "parameters": {"feedback": 0.9}}]
+        ac._route(
+            "POST",
+            "/api/nodes/project1/warm_room/morph_pack",
+            {},
+            {
+                "looks": looks,
+                "merge": "union",
+                "target_path": "/project1/visual/feedback1",
+                "build_if_missing": True,
+                "parent_path": "/project1",
+                "name": "warm_room",
+                "interpolation": "cosine",
+            },
+        )
+        ac.api_service.write_morph_pack.assert_called_once_with(
+            "/project1/warm_room",
+            looks,
+            merge="union",
+            target_path="/project1/visual/feedback1",
+            build_if_missing=True,
+            parent_path="/project1",
+            name="warm_room",
+            interpolation="cosine",
+        )
+
     def test_node_errors_dispatch(self):
         ac._route("GET", "/api/nodes/project1/geo1/errors", {}, {})
         ac.api_service.get_node_errors.assert_called_once_with("/project1/geo1", recursive=False)
@@ -253,6 +325,32 @@ class RoutingTests(unittest.TestCase):
             "/project1/noise1", include_info_chop=True
         )
 
+    def test_node_channels_dispatch(self):
+        ac._route(
+            "GET",
+            "/api/nodes/project1/audio1/channels",
+            {"keys": ["chan1,chan2"]},
+            {},
+        )
+        ac.runtime_service.get_node_channels.assert_called_once_with(
+            "/project1/audio1", keys=["chan1", "chan2"]
+        )
+
+    def test_project_readme_dispatch(self):
+        ac._route("GET", "/api/projects/project1/sys/readme", {}, {})
+        ac.readme_service.generate_readme_report.assert_called_once_with("/project1/sys")
+
+    def test_project_tox_dispatch(self):
+        ac._route(
+            "POST",
+            "/api/projects/project1/sys/tox",
+            {},
+            {"tox_path": "/tmp/widget.tox", "create_folders": False},
+        )
+        ac.tox_service.save_tox.assert_called_once_with(
+            "/project1/sys", "/tmp/widget.tox", create_folders=False
+        )
+
     def test_preview_dispatch_with_dimensions(self):
         ac._route("GET", "/api/preview/project1/out1", {"width": ["800"], "height": ["600"]}, {})
         ac.preview_service.capture.assert_called_once_with("/project1/out1", 800, 600)
@@ -260,6 +358,29 @@ class RoutingTests(unittest.TestCase):
     def test_network_topology_dispatch(self):
         ac._route("GET", "/api/network/project1/topology", {"recursive": ["true"]}, {})
         ac.analysis_service.topology.assert_called_once_with("/project1", recursive=True)
+
+    def test_network_rebuild_dispatch(self):
+        spec = {"nodes": [{"name": "noise1", "type": "noiseTOP"}]}
+        ac._route(
+            "POST",
+            "/api/network/project1/rebuild",
+            {},
+            {"spec": spec, "clear_existing": True},
+        )
+        ac.api_service.rebuild_network.assert_called_once_with(
+            "/project1", spec, clear_existing=True
+        )
+
+    def test_network_repair_dispatch(self):
+        ac._route(
+            "POST",
+            "/api/network/project1/repair",
+            {},
+            {"max_steps": 2, "dry_run": False},
+        )
+        ac.api_service.repair_network.assert_called_once_with(
+            "/project1", max_steps=2, dry_run=False
+        )
 
     def test_unknown_route_raises(self):
         with self.assertRaises(ValueError):
@@ -565,6 +686,69 @@ class StructuredEndpointTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ac._route("POST", "/api/perform", {}, {"enabled": 1.5})
 
+    def test_text_dat_binding_dispatches_with_exec_disabled(self):
+        ac._route(
+            "POST",
+            "/api/text_dat_binding",
+            {},
+            {
+                "parent_path": "/project1",
+                "name": "lyrics",
+                "file": "/vault/lyrics.md",
+                "sync": False,
+            },
+        )
+        ac.param_text_service.create_bound_text_dat.assert_called_once_with(
+            "/project1", "lyrics", "/vault/lyrics.md", sync=False
+        )
+
+    def test_text_dat_binding_rejects_non_bool_sync(self):
+        with self.assertRaises(ValueError):
+            ac._route(
+                "POST",
+                "/api/text_dat_binding",
+                {},
+                {"parent_path": "/project1", "file": "/vault/lyrics.md", "sync": "maybe"},
+            )
+        ac.param_text_service.create_bound_text_dat.assert_not_called()
+
+    def test_preset_morph_dispatches_with_exec_disabled(self):
+        ac._route(
+            "POST",
+            "/api/preset_morph",
+            {},
+            {
+                "action": "store",
+                "parent_path": "/project1",
+                "name": "preset_morph",
+                "target_path": "/project1/noise1",
+                "include": ["period"],
+                "slot": "dim",
+                "weights": {"dim": 1},
+                "morph_seconds": 0.5,
+                "quantize": "bar",
+                "interpolation": "cubic",
+            },
+        )
+        ac.api_service.manage_preset_morph.assert_called_once_with(
+            "store",
+            parent_path="/project1",
+            name="preset_morph",
+            target_path="/project1/noise1",
+            include=["period"],
+            slot="dim",
+            weights={"dim": 1},
+            morph_seconds=0.5,
+            quantize="bar",
+            interpolation="cubic",
+        )
+
+    def test_preset_morph_missing_action_raises_descriptive(self):
+        with self.assertRaises(ValueError) as cm:
+            ac._route("POST", "/api/preset_morph", {}, {})
+        self.assertIn("action", str(cm.exception))
+        ac.api_service.manage_preset_morph.assert_not_called()
+
     def test_system_dispatches_with_exec_disabled(self):
         ac._route("GET", "/api/system", {}, {})
         ac.system_service.get_system_info.assert_called_once_with(None)
@@ -572,6 +756,10 @@ class StructuredEndpointTests(unittest.TestCase):
     def test_system_include_query_parsed_to_list(self):
         ac._route("GET", "/api/system", {"include": ["gpu,monitors"]}, {})
         ac.system_service.get_system_info.assert_called_once_with(["gpu", "monitors"])
+
+    def test_system_tempo_query_dispatches_with_exec_disabled(self):
+        ac._route("GET", "/api/system", {"include": ["tempo"]}, {})
+        ac.system_service.get_system_info.assert_called_once_with(["tempo"])
 
     def test_custom_params_dispatches_with_exec_disabled(self):
         ac._route("GET", "/api/nodes/project1/comp1/custom_params", {}, {})
@@ -598,6 +786,124 @@ class StructuredEndpointTests(unittest.TestCase):
         ac.runtime_service.get_node_runtime.assert_called_once_with(
             "/project1/noise1", include_info_chop=True
         )
+
+    def test_node_duplicate_dispatches_with_exec_disabled(self):
+        ac._route(
+            "POST",
+            "/api/nodes/project1/noise1/duplicate",
+            {},
+            {"name": "noise_copy", "parent_path": "/project2"},
+        )
+        ac.api_service.duplicate_node.assert_called_once_with(
+            "/project1/noise1", name="noise_copy", parent_path="/project2"
+        )
+
+    def test_node_swap_dispatches_with_exec_disabled(self):
+        ac._route(
+            "POST",
+            "/api/nodes/project1/noise1/swap",
+            {},
+            {"new_type": "rampTOP", "preserve_parameters": False},
+        )
+        ac.api_service.swap_operator.assert_called_once_with(
+            "/project1/noise1", "rampTOP", preserve_parameters=False
+        )
+
+    def test_node_swap_rejects_non_bool_preserve_parameters(self):
+        with self.assertRaises(ValueError):
+            ac._route(
+                "POST",
+                "/api/nodes/project1/noise1/swap",
+                {},
+                {"new_type": "rampTOP", "preserve_parameters": "maybe"},
+            )
+        ac.api_service.swap_operator.assert_not_called()
+
+    def test_network_rebuild_dispatches_with_exec_disabled(self):
+        spec = {"nodes": [{"name": "noise1", "type": "noiseTOP"}]}
+        ac._route(
+            "POST",
+            "/api/network/project1/rebuild",
+            {},
+            {"spec": spec, "clear_existing": False},
+        )
+        ac.api_service.rebuild_network.assert_called_once_with(
+            "/project1", spec, clear_existing=False
+        )
+
+    def test_network_rebuild_rejects_non_bool_clear_existing(self):
+        with self.assertRaises(ValueError):
+            ac._route(
+                "POST",
+                "/api/network/project1/rebuild",
+                {},
+                {"spec": {"nodes": []}, "clear_existing": "maybe"},
+            )
+        ac.api_service.rebuild_network.assert_not_called()
+
+    def test_network_repair_dispatches_with_exec_disabled(self):
+        ac._route(
+            "POST",
+            "/api/network/project1/repair",
+            {},
+            {"max_steps": 2, "dry_run": True},
+        )
+        ac.api_service.repair_network.assert_called_once_with(
+            "/project1", max_steps=2, dry_run=True
+        )
+
+    def test_network_repair_rejects_non_bool_dry_run(self):
+        with self.assertRaises(ValueError):
+            ac._route(
+                "POST",
+                "/api/network/project1/repair",
+                {},
+                {"max_steps": 2, "dry_run": "maybe"},
+            )
+        ac.api_service.repair_network.assert_not_called()
+
+    def test_network_repair_rejects_out_of_range_max_steps(self):
+        with self.assertRaises(ValueError):
+            ac._route(
+                "POST",
+                "/api/network/project1/repair",
+                {},
+                {"max_steps": 11, "dry_run": True},
+            )
+        ac.api_service.repair_network.assert_not_called()
+
+    def test_node_morph_pack_dispatches_with_exec_disabled(self):
+        looks = [{"id": "dim", "parameters": {"feedback": 0.9}}]
+        ac._route("GET", "/api/nodes/project1/warm_room/morph_pack", {}, {})
+        ac.api_service.read_morph_pack.assert_called_once_with("/project1/warm_room")
+
+        ac.api_service.reset_mock()
+        ac._route(
+            "POST",
+            "/api/nodes/project1/warm_room/morph_pack",
+            {},
+            {"looks": looks, "build_if_missing": False},
+        )
+        ac.api_service.write_morph_pack.assert_called_once_with(
+            "/project1/warm_room",
+            looks,
+            merge="replace",
+            target_path=None,
+            build_if_missing=False,
+            parent_path=None,
+            name=None,
+            interpolation="linear",
+        )
+
+    def test_node_morph_pack_rejects_non_bool_build_if_missing(self):
+        with self.assertRaises(ValueError):
+            ac._route(
+                "POST",
+                "/api/nodes/project1/warm_room/morph_pack",
+                {},
+                {"looks": [], "build_if_missing": "maybe"},
+            )
+        ac.api_service.write_morph_pack.assert_not_called()
 
     def test_storage_dispatches_with_exec_disabled(self):
         ac._route(

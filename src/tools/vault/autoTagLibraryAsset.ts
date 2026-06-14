@@ -3,7 +3,6 @@ import type { KnowledgeBase } from "../../knowledge/index.js";
 import { recipeFromMarkdown } from "../../recipes/markdown.js";
 import { friendlyTdError } from "../../td-client/types.js";
 import { normalizeTags } from "../../vault/memoryNote.js";
-import { buildPayloadScript, parsePythonReport } from "../pythonReport.js";
 import { errorResult, jsonResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
 import { readNoteSafe, requireVault } from "./shared.js";
@@ -24,7 +23,7 @@ export const autoTagLibraryAssetSchema = z.object({
     .enum(["vault_note", "td_comp"])
     .default("vault_note")
     .describe(
-      "What to scan. 'vault_note' reads an existing note via the vault adapter; 'td_comp' captures a live COMP through the bridge.",
+      "What to scan. 'vault_note' reads an existing note via the vault adapter; 'td_comp' reads a live COMP through typed POST /api/serialize.",
     ),
   note_path: z
     .string()
@@ -329,47 +328,28 @@ function parseComponentNoteNodes(body: string): {
   return { nodes, connections: [] };
 }
 
-// ---------------------------------------------------------------------------
-// Bridge capture — identical shape to saveRecipeToVault's CAPTURE_SCRIPT (this
-// is a read-only inspection; the integrator will later extract a shared
-// `buildCaptureScript()` so both tools share one source of truth).
-// ---------------------------------------------------------------------------
-
-const CAPTURE_SCRIPT = `
-import json, base64, traceback
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode("utf-8"))
-report = {"comp": _p["comp"], "nodes": [], "connections": [], "python_code": {}, "warnings": []}
-try:
-    _root = op(_p["comp"])
-    if _root is None:
-        report["fatal"] = "Operator not found: " + _p["comp"]
-    elif not hasattr(_root, "children"):
-        report["fatal"] = _p["comp"] + " is not a COMP (no children to capture)."
-    else:
-        _kids = list(_root.children)
-        _names = set(c.name for c in _kids)
-        for _c in _kids:
-            report["nodes"].append({"name": _c.name, "type": _c.OPType, "parameters": {}})
-            try:
-                for _ic in _c.inputConnectors:
-                    for _oc in _ic.connections:
-                        _src = _oc.owner
-                        if _src is not None and _src.name in _names:
-                            report["connections"].append({"from": _src.name, "to": _c.name, "from_output": _oc.index, "to_input": _ic.index})
-            except Exception:
-                pass
-except Exception:
-    report["fatal"] = traceback.format_exc().splitlines()[-1]
-print(json.dumps(report))
-`;
-
-interface CaptureReport {
-  comp: string;
-  nodes: CapturedNode[];
-  connections: CapturedConnection[];
-  python_code?: Record<string, string>;
-  warnings: string[];
+interface CapturedTagInput extends TagSuggestionInput {
   fatal?: string;
+}
+
+export async function captureTagInputFromComp(
+  ctx: Pick<ToolContext, "client">,
+  compPath: string,
+): Promise<CapturedTagInput> {
+  const report = await ctx.client.serializeNetwork(compPath, 200);
+  if (report.fatal) return { nodes: [], connections: [], fatal: report.fatal };
+  return {
+    nodes: report.nodes.map((node) => ({
+      name: node.name,
+      type: node.type,
+      parameters: Object.fromEntries(
+        Object.entries(node.params ?? {}).map(([key, value]) => [key, value.value]),
+      ),
+    })),
+    connections: report.nodes.flatMap((node) =>
+      (node.inputs ?? []).map((input) => ({ from: input.from, to: node.name })),
+    ),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -434,18 +414,15 @@ export async function autoTagLibraryAssetImpl(ctx: ToolContext, args: AutoTagLib
       );
     }
   } else {
-    // target === "td_comp" — capture via the bridge.
+    // target === "td_comp" — read the COMP through the typed serializer.
     try {
-      const script = buildPayloadScript(CAPTURE_SCRIPT, { comp: args.comp_path });
-      const exec = await ctx.client.executePythonScript(script, true);
-      const report = parsePythonReport<CaptureReport>(exec.stdout);
+      const report = await captureTagInputFromComp(ctx, args.comp_path);
       if (report.fatal) return errorResult(`Capture failed: ${report.fatal}`);
       if (!report.nodes || report.nodes.length === 0) {
         return errorResult(`No operators found under ${args.comp_path} to tag.`);
       }
       nodes = report.nodes;
       connections = report.connections ?? [];
-      pythonCode = report.python_code;
     } catch (err) {
       return errorResult(friendlyTdError(err));
     }
@@ -542,7 +519,7 @@ export const registerAutoTagLibraryAsset: ToolRegistrar = (server, ctx) => {
     {
       title: "Auto-tag a vault library asset",
       description:
-        "Inspect a captured library asset (a vault recipe/component note, or a live TD COMP) and emit a suggested tag set, difficulty, and one-line description from a deterministic operator-family heuristic; with write:true, merge the suggestion into the note's frontmatter (preserving '*'-pinned user tags). Use this to backfill consistent tags across a library so browse_vault_library can find by category. Requires a configured TDMCP_VAULT_PATH; target='td_comp' additionally requires the bridge.",
+        "Inspect a captured library asset (a vault recipe/component note, or a live TD COMP via typed POST /api/serialize) and emit a suggested tag set, difficulty, and one-line description from a deterministic operator-family heuristic; with write:true, merge the suggestion into the note's frontmatter (preserving '*'-pinned user tags). Use this to backfill consistent tags across a library so browse_vault_library can find by category. Requires a configured TDMCP_VAULT_PATH; target='td_comp' additionally requires the bridge.",
       inputSchema: autoTagLibraryAssetSchema.shape,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },

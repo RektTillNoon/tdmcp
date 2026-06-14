@@ -15,27 +15,27 @@
         "alignx": "center",
         "aligny": "center"
       },
-      "comment": "Texto base (kinetic_text shippado)"
+      "comment": "Base text (kinetic_text shipped)"
     },
     {
       "name": "lfox",
       "type": "lfoCHOP",
       "parameters": { "frequency": 0.25, "shape": "sine" },
-      "comment": "Componente X do path circular (cos via fase)"
+      "comment": "Circular path X component (cosine through phase)"
     },
     {
       "name": "lfoy",
       "type": "lfoCHOP",
       "parameters": { "frequency": 0.25, "shape": "sine", "phase": 0.25 },
-      "comment": "Componente Y do path circular (sin)"
+      "comment": "Circular path Y component (sine)"
     },
     {
       "name": "transform1",
       "type": "transformTOP",
       "parameters": { "tx": 0.0, "ty": 0.0, "sx": 1.0, "sy": 1.0 },
-      "comment": "Segue o path: tx/ty bindados aos LFOs via expressao"
+      "comment": "Follows the path: tx/ty are bound to the LFOs with expressions"
     },
-    { "name": "out1", "type": "nullTOP", "comment": "TOP de saida final" }
+    { "name": "out1", "type": "nullTOP", "comment": "Final output TOP" }
   ],
   "connections": [{ "from": "text1", "to": "transform1" }, { "from": "transform1", "to": "out1" }],
   "parameters": [

@@ -15,18 +15,18 @@
         "alignx": "center",
         "aligny": "center"
       },
-      "comment": "Texto base (kinetic_text)"
+      "comment": "Base text (kinetic_text)"
     },
     {
       "name": "transform1",
       "type": "transformTOP",
       "parameters": { "sx": 1.0, "sy": 1.0, "rotate": 0 },
-      "comment": "Pulso de escala dirigido pelo audio reactive"
+      "comment": "Scale pulse driven by audio reactivity"
     },
     {
       "name": "audioin",
       "type": "audiodeviceinCHOP",
-      "comment": "Captura de audio ao vivo"
+      "comment": "Live audio capture"
     },
     {
       "name": "bass",
@@ -36,21 +36,21 @@
         "units": "frequency",
         "cutofffrequency": 120
       },
-      "comment": "Banda de graves (audio_reactive band) - bandpass centered ~120Hz"
+      "comment": "Bass band (audio_reactive band) - bandpass centered around 120Hz"
     },
     {
       "name": "analyze1",
       "type": "analyzeCHOP",
       "parameters": { "function": "rmspower" },
-      "comment": "RMS power da banda -> escalar reativo"
+      "comment": "Band RMS power -> reactive scalar"
     },
     {
       "name": "level1",
       "type": "levelTOP",
       "parameters": { "brightness1": 1.0, "gamma1": 1.0 },
-      "comment": "Brilho modulado pelo RMS via parametro exposto"
+      "comment": "Brightness modulated by RMS through an exposed parameter"
     },
-    { "name": "out1", "type": "nullTOP", "comment": "TOP de saida final" }
+    { "name": "out1", "type": "nullTOP", "comment": "Final output TOP" }
   ],
   "connections": [
     { "from": "text1", "to": "transform1" },

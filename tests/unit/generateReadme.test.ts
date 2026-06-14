@@ -6,7 +6,6 @@ import { RecipeLibrary } from "../../src/recipes/loader.js";
 import { TouchDesignerClient } from "../../src/td-client/touchDesignerClient.js";
 import type { ReadmeReport } from "../../src/tools/layer3/generateReadme.js";
 import {
-  buildGenerateReadmeScript,
   buildReadme,
   generateReadmeImpl,
   generateReadmeSchema,
@@ -205,35 +204,26 @@ describe("buildReadme (pure)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// buildGenerateReadmeScript payload encoding
-// ---------------------------------------------------------------------------
-describe("buildGenerateReadmeScript", () => {
-  it("encodes the path into the base64 payload", () => {
-    const script = buildGenerateReadmeScript({ path: "/project1/myComp" });
-    const b64 = /b64decode\("([^"]+)"\)/.exec(script)?.[1];
-    if (b64 === undefined) throw new Error("no base64 payload in script");
-    const payload = JSON.parse(Buffer.from(b64, "base64").toString("utf-8")) as {
-      path: string;
-    };
-    expect(payload.path).toBe("/project1/myComp");
-  });
-});
-
-// ---------------------------------------------------------------------------
 // generateReadmeImpl — integration tests with mocked bridge (MSW)
 // ---------------------------------------------------------------------------
 
-/** Craft a JSON stdout line that parsePythonReport picks up. */
-function makeExecStdout(report: ReadmeReport): string {
-  return JSON.stringify(report);
-}
-
-function overrideExec(stdout: string): void {
+function overrideReadme(report: ReadmeReport | Record<string, unknown>): void {
   server.use(
-    http.post(`${TD_BASE}/api/exec`, () =>
-      HttpResponse.json({ ok: true, data: { result: null, stdout } }),
+    http.get(`${TD_BASE}/api/projects/:seg/readme`, () =>
+      HttpResponse.json({ ok: true, data: report }),
     ),
   );
+}
+
+function forbidExec(): { called: () => boolean } {
+  let called = false;
+  server.use(
+    http.post(`${TD_BASE}/api/exec`, () => {
+      called = true;
+      return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
+    }),
+  );
+  return { called: () => called };
 }
 
 function textOf(result: CallToolResult): string {
@@ -246,7 +236,8 @@ function textOf(result: CallToolResult): string {
 describe("generateReadmeImpl", () => {
   it("returns a non-empty structuredContent.markdown containing the title", async () => {
     const report = makeReport();
-    overrideExec(makeExecStdout(report));
+    const exec = forbidExec();
+    overrideReadme(report);
 
     const result = await generateReadmeImpl(makeCtx(), {
       path: "/project1/myComp",
@@ -257,6 +248,7 @@ describe("generateReadmeImpl", () => {
     });
 
     expect(result.isError).toBeFalsy();
+    expect(exec.called()).toBe(false);
     const sc = (result as { structuredContent?: { markdown: string; has_preview: boolean } })
       .structuredContent;
     expect(sc?.markdown).toBeTruthy();
@@ -267,7 +259,7 @@ describe("generateReadmeImpl", () => {
   it("embeds preview when include_preview is true and output_top is set", async () => {
     // The default mock at GET /api/preview/:seg returns a 1x1 PNG base64.
     const report = makeReport({ output_top: "/project1/myComp/blur1" });
-    overrideExec(makeExecStdout(report));
+    overrideReadme(report);
 
     const result = await generateReadmeImpl(makeCtx(), {
       path: "/project1/myComp",
@@ -285,7 +277,7 @@ describe("generateReadmeImpl", () => {
 
   it("sets has_preview=false when output_top is null even with include_preview=true", async () => {
     const report = makeReport({ output_top: null });
-    overrideExec(makeExecStdout(report));
+    overrideReadme(report);
 
     const result = await generateReadmeImpl(makeCtx(), {
       path: "/project1/myComp",
@@ -300,19 +292,17 @@ describe("generateReadmeImpl", () => {
   });
 
   it("returns an isError result when the Python report carries a fatal field", async () => {
-    overrideExec(
-      JSON.stringify({
-        title_default: "project1",
-        node_count: 0,
-        nodes: [],
-        custom_params: [],
-        io: { inputs: [], outputs: [] },
-        file_deps: [],
-        output_top: null,
-        warnings: [],
-        fatal: "COMP not found: /project1/ghost",
-      }),
-    );
+    overrideReadme({
+      title_default: "project1",
+      node_count: 0,
+      nodes: [],
+      custom_params: [],
+      io: { inputs: [], outputs: [] },
+      file_deps: [],
+      output_top: null,
+      warnings: [],
+      fatal: "COMP not found: /project1/ghost",
+    });
 
     const result = await generateReadmeImpl(makeCtx(), {
       path: "/project1/ghost",
@@ -326,7 +316,7 @@ describe("generateReadmeImpl", () => {
   });
 
   it("does NOT throw when the bridge is offline — returns an isError result", async () => {
-    server.use(http.post(`${TD_BASE}/api/exec`, () => HttpResponse.error()));
+    server.use(http.get(`${TD_BASE}/api/projects/:seg/readme`, () => HttpResponse.error()));
 
     const result = await generateReadmeImpl(makeCtx(), {
       path: "/project1",
@@ -350,7 +340,7 @@ describe("generateReadmeImpl", () => {
 
   it("includes Mermaid block in markdown when include_mermaid is true", async () => {
     const report = makeReport();
-    overrideExec(makeExecStdout(report));
+    overrideReadme(report);
 
     const result = await generateReadmeImpl(makeCtx(), {
       path: "/project1/myComp",
@@ -366,7 +356,7 @@ describe("generateReadmeImpl", () => {
 
   it("truncates inventory in markdown when max_nodes is set below node count", async () => {
     const report = makeReport(); // 3 nodes
-    overrideExec(makeExecStdout(report));
+    overrideReadme(report);
 
     const result = await generateReadmeImpl(makeCtx(), {
       path: "/project1/myComp",
@@ -382,7 +372,7 @@ describe("generateReadmeImpl", () => {
 
   it("exposes node_count and families on structuredContent", async () => {
     const report = makeReport();
-    overrideExec(makeExecStdout(report));
+    overrideReadme(report);
 
     const result = await generateReadmeImpl(makeCtx(), {
       path: "/project1/myComp",
@@ -401,5 +391,21 @@ describe("generateReadmeImpl", () => {
     ).structuredContent;
     expect(sc?.node_count).toBe(3);
     expect(sc?.families).toMatchObject({ TOP: 2, CHOP: 1 });
+  });
+
+  it("reports a stale bridge when the typed README route is absent and never calls exec", async () => {
+    const exec = forbidExec();
+
+    const result = await generateReadmeImpl(makeCtx(), {
+      path: "/project1/myComp",
+      include_preview: false,
+      include_mermaid: false,
+      max_nodes: 200,
+    });
+
+    expect(result.isError).toBe(true);
+    expect(exec.called()).toBe(false);
+    expect(textOf(result)).toContain("GET /api/projects/{path}/readme");
+    expect(textOf(result)).toContain("upgrade or reload");
   });
 });

@@ -62,6 +62,110 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `GET /api/logs`, preserving Error DAT warnings when the bridge log DAT is
   missing. It no longer embeds an operator-walk/textport Python collector or
   falls back to `/api/exec`; a missing logs route is reported as a stale bridge.
+- **`get_inline_preview` now uses typed inspection routes only.**
+  The tool composes `/api/preview`, `GET /api/nodes/{path}/runtime`,
+  `GET /api/nodes/{path}/errors`, `GET /api/nodes/{path}` traversal, and
+  `GET /api/nodes/{path}/params` for its snapshot payload. It no longer embeds
+  a Python collector or JPEG re-encoder through `/api/exec`; missing runtime or
+  parameter routes are stale bridge errors.
+- **`watch_node` now samples through typed runtime, parameter, and channel routes.**
+  The bridge exposes `GET /api/nodes/{path}/channels` for bounded numeric CHOP
+  channel reads, and `watch_node` now composes it with
+  `GET /api/nodes/{path}/runtime` and `GET /api/nodes/{path}/params`. The
+  previous embedded polling script is gone; this endpoint wave moved the bridge
+  expectation to `0.6.6`.
+- **`generate_readme` now requires the typed project README endpoint.**
+  The bridge exposes `GET /api/projects/{path}/readme` for project/COMP
+  inventory, custom parameters, inputs/outputs, file dependencies, warnings, and
+  output-TOP selection. `generate_readme` and `make_portable_tox` package README
+  generation no longer run the embedded README collector through `/api/exec`; a
+  missing route is reported as a stale bridge that should be upgraded or
+  reloaded. This endpoint wave moved the bridge expectation to `0.6.7`.
+- **COMP `.tox` exporters now require the typed export endpoint.**
+  The bridge exposes `POST /api/projects/{path}/tox` for structured COMP export
+  to a `.tox` target. `make_portable_tox`, `export_look_tox`, and
+  `save_component_to_vault` no longer embed save scripts or use `/api/exec` for
+  package export; missing routes are stale bridge errors, and non-`.tox`
+  targets, missing COMPs, and non-COMP roots are rejected in-band. The expected
+  bridge version is now `0.6.8`.
+- **Live COMP auto-tagging now uses typed serialization.**
+  `auto_tag_library_asset target=td_comp` and `save_component_to_vault
+  auto_tag:true` now read child operator names, types, and wires through
+  `POST /api/serialize` instead of embedding a read-only child-capture script in
+  `/api/exec`. Live auto-tags remain deterministic topology/operator-family
+  suggestions.
+- **`project_documentation_site` now uses typed topology reads.**
+  The multi-file documentation package tool now reads nodes and connections from
+  `GET /api/network/{path}/topology` instead of embedding its own topology-walk
+  script in `/api/exec`. README/topology/gallery composition and thumbnail
+  capture behavior are unchanged.
+- **Vault recipe capture now uses typed bridge reads.** `save_recipe_to_vault`
+  and `scaffold_recipe_from_network` now capture recipe nodes, constant
+  parameters, wires, DAT bodies, and nested geometry SOP render flags through
+  `POST /api/serialize` plus `GET /api/nodes/{path}/text` instead of posting
+  read-only capture scripts to `/api/exec`. The serializer now omits read-only
+  and default parameters unless `include_defaults:true` is requested.
+- **Preset vault sync now uses typed COMP storage.** `sync_presets_vault`
+  exports and imports the `tdmcp_presets` storage key through
+  `POST /api/storage` instead of embedding storage read/write scripts in
+  `/api/exec`. Missing storage routes are stale-bridge errors, and imported
+  preset notes still merge by preset name.
+- **Setlist export now uses typed storage and system tempo reads.**
+  `export_setlist_to_vault` reads `tdmcp_cues` through `POST /api/storage` and
+  captures the project tempo through `GET /api/system?include=tempo`, removing
+  its embedded cue/tempo collector script while preserving deterministic
+  cue-name ordering and importable setlist frontmatter. The expected bridge
+  version is now `0.6.9`.
+- **`bind_vault_text` now uses typed Text DAT file binding.**
+  The bridge exposes `POST /api/text_dat_binding` to create a laid-out Text DAT,
+  set its file/sync parameters, and pulse the initial load in one constrained
+  operation. The TypeScript tool no longer creates a DAT and then runs a
+  file-binding script through `/api/exec`; missing routes are stale-bridge
+  errors. The expected bridge version is now `0.6.10`.
+- **`swap_operator` now uses a typed node-swap endpoint.**
+  The bridge exposes `POST /api/nodes/{path}/swap` for constrained in-place
+  operator replacement: it temp-creates the new operator before deleting the old
+  one, then restores the name, layout, compatible parameters, and same-index
+  wires. The TypeScript tool no longer sends the swap implementation through
+  `/api/exec`; missing routes are stale-bridge errors. The expected bridge
+  version is now `0.6.11`.
+- **`duplicate_network` now uses a typed node-duplicate endpoint.**
+  The bridge exposes `POST /api/nodes/{path}/duplicate` for constrained node or
+  COMP duplication through TouchDesigner's native copy operation. The bridge now
+  assigns deterministic network-editor coordinates to the copy, and the
+  TypeScript tool no longer posts a `parent.copy` script through `/api/exec`.
+  Missing routes are stale-bridge errors. The expected bridge version is now
+  `0.6.12`.
+- **`rebuild_network` now uses a typed network-rebuild endpoint.**
+  The bridge exposes `POST /api/network/{path}/rebuild` for constrained
+  serialize-spec reconstruction: it clears existing children when requested,
+  creates operators, applies constants/expressions/binds, assigns explicit
+  network-editor coordinates, and wires inputs by spec-local node name. The
+  TypeScript tool no longer sends the rebuild implementation through
+  `/api/exec`; missing routes are stale-bridge errors. The expected bridge
+  version is now `0.6.13`.
+- **`repair_network` now uses a typed network-repair endpoint.**
+  The bridge exposes `POST /api/network/{path}/repair` for the bounded
+  cook-error repair loop. It keeps dry-run as the default, caps repairs with
+  `max_steps`, applies only known-safe fixes, and rolls back applied fixes when
+  the error count does not improve. The TypeScript tool no longer sends the
+  repair loop through `/api/exec`; missing routes are stale-bridge errors. The
+  expected bridge version is now `0.6.14`.
+- **`morph_pack` now uses typed preset-morph pack endpoints.**
+  The bridge exposes `GET/POST /api/nodes/{path}/morph_pack` to read, write, and
+  build preset-morph slot tables for portable vault packs. Missing containers
+  are built through the typed write route with deterministic node layout, and
+  the TypeScript tool no longer probes, builds, or writes morph packs through
+  `/api/exec`. Missing routes are stale-bridge errors. The expected bridge
+  version is now `0.6.15`.
+- **`create_preset_morph` now uses a typed preset-morph endpoint.**
+  The bridge exposes `POST /api/preset_morph` for build, store, recall,
+  set_weights, list, and delete actions. The bridge owns the preset table,
+  weights table, deterministic morph network layout, slot capture, immediate
+  recall, and quantized weight scheduling; the TypeScript tool no longer embeds
+  or executes its preset-morph Python implementation through `/api/exec`.
+  Missing routes are stale-bridge errors. The expected bridge version is now
+  `0.6.16`.
 
 ## [0.9.0] - 2026-06-10
 

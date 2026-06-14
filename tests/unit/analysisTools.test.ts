@@ -1,4 +1,5 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { KnowledgeBase } from "../../src/knowledge/index.js";
 import { RecipeLibrary } from "../../src/recipes/loader.js";
@@ -62,13 +63,28 @@ describe("analysis tool handlers", () => {
   });
 
   describe("duplicate_network", () => {
-    it("duplicates a node even when exec returns a null result", async () => {
+    it("duplicates a node through the typed duplicate endpoint", async () => {
+      server.use(
+        http.post(`${TD_BASE}/api/nodes/:seg/duplicate`, () =>
+          HttpResponse.json({
+            ok: true,
+            data: {
+              source: "/project1/noise1",
+              copy: "/project1/noise1_copy",
+              parent: "/project1",
+              name: "noise1_copy",
+              nodeX: 260,
+              nodeY: 0,
+            },
+          }),
+        ),
+      );
       const result = await duplicateNetworkImpl(makeCtx(), {
         source_path: "/project1/noise1",
       });
       expect(result.isError).toBeFalsy();
-      // Mock /api/exec returns { result: null }, so the copy path falls back to stdout.
       expect(textOf(result)).toContain("Duplicated /project1/noise1");
+      expect(textOf(result)).toContain("/project1/noise1_copy");
     });
   });
 });

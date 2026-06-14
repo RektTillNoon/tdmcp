@@ -39,20 +39,22 @@ function stubErrorsQueue(queue: ErrEntry[][]) {
   };
 }
 
-/** Stub /api/exec with a canned repair_network report and count invocations. */
+/** Stub the typed repair_network route with a canned report and count invocations. */
 function stubRepair(reportFor: (callIdx: number) => unknown) {
   let calls = 0;
+  const bodies: unknown[] = [];
   server.use(
-    http.post(`${TD_BASE}/api/exec`, async () => {
+    http.post(`${TD_BASE}/api/network/:seg/repair`, async ({ request }) => {
+      bodies.push(await request.json());
       const rep = reportFor(calls);
       calls += 1;
       return HttpResponse.json({
         ok: true,
-        data: { result: null, stdout: JSON.stringify(rep) },
+        data: rep,
       });
     }),
   );
-  return { calls: () => calls };
+  return { calls: () => calls, bodies: () => bodies };
 }
 
 function baseRepairReport(extras: Partial<Record<string, unknown>> = {}) {
@@ -166,25 +168,8 @@ describe("auto_repair_loop", () => {
       [{ path: "/project1/noise1", message: "invalid expression in par 'tx'" }],
       [{ path: "/project1/noise1", message: "invalid expression in par 'tx'" }],
     ]);
-    let captured: { dry_run?: boolean; max_steps?: number } = {};
-    server.use(
-      http.post(`${TD_BASE}/api/exec`, async ({ request }) => {
-        const body = (await request.json()) as { script?: string; code?: string };
-        const script = body.script ?? body.code ?? "";
-        const m = script.match(/b64decode\("([^"]+)"\)/);
-        if (m?.[1]) {
-          captured = JSON.parse(Buffer.from(m[1], "base64").toString("utf8"));
-        }
-        return HttpResponse.json({
-          ok: true,
-          data: {
-            result: null,
-            stdout: JSON.stringify(
-              baseRepairReport({ dry_run: true, errors_before: 1, errors_after: 1, steps: [] }),
-            ),
-          },
-        });
-      }),
+    const repair = stubRepair(() =>
+      baseRepairReport({ dry_run: true, errors_before: 1, errors_after: 1, steps: [] }),
     );
     const res = await autoRepairLoopImpl(makeCtx(), {
       path: "/project1",
@@ -195,8 +180,7 @@ describe("auto_repair_loop", () => {
       include_warnings: false,
     });
     const data = structured(res);
-    expect(captured.dry_run).toBe(true);
-    expect(captured.max_steps).toBe(1);
+    expect(repair.bodies()[0]).toEqual({ max_steps: 1, dry_run: true });
     expect(data.iterations).toHaveLength(1);
     expect(data.status).toBe("planned");
   });
@@ -290,7 +274,7 @@ describe("auto_repair_loop", () => {
     expect(data.errors_after).toBe(3);
   });
 
-  it("allowed_fixers without repair_network -> advisory; no exec call; remaining surfaces structural", async () => {
+  it("allowed_fixers without repair_network -> advisory; no repair call; remaining surfaces structural", async () => {
     stubErrorsQueue([
       [
         { path: "/project1/glsl1", message: "ERROR: 0:5: bad", type: "glsl" },

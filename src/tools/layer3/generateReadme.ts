@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { capturePreview } from "../../feedback/previewCapture.js";
-import { friendlyTdError } from "../../td-client/types.js";
-import { buildPayloadScript, parsePythonReport } from "../pythonReport.js";
+import { friendlyTdError, isMissingEndpoint } from "../../td-client/types.js";
 import { errorResult, structuredResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
 import { buildDocument } from "./documentNetwork.js";
@@ -78,132 +77,6 @@ export interface ReadmeReport {
   output_top: string | null;
   warnings: string[];
   fatal?: string;
-}
-
-// ---------------------------------------------------------------------------
-// Python script that gathers everything in ONE pass inside TD.
-// Each section is in its own try/except so a single failure can't drop the
-// whole report — the failure lands in warnings[] instead.
-// ---------------------------------------------------------------------------
-const README_SCRIPT = `
-import json, base64, traceback
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode("utf-8"))
-_root = op(_p["path"])
-report = {
-    "title_default": _root.name if _root else _p["path"].split("/")[-1],
-    "node_count": 0,
-    "nodes": [],
-    "custom_params": [],
-    "io": {"inputs": [], "outputs": []},
-    "file_deps": [],
-    "output_top": None,
-    "warnings": [],
-}
-try:
-    if _root is None:
-        report["fatal"] = "COMP not found: " + _p["path"]
-        print(json.dumps(report)); raise SystemExit
-    _children = list(_root.children)
-    report["node_count"] = len(_children)
-    _tops = []
-    for _c in _children:
-        try:
-            # op.type is the short name ("noise"); op.family is the family ("TOP") and op.OPType
-            # is the full family-suffixed type ("noiseTOP"). Use family directly, and report the
-            # full OPType so buildDocument's suffix-based classifier and the inventory both read it.
-            _fam = getattr(_c, "family", None) or "other"
-            _otype = getattr(_c, "OPType", None) or _c.type
-            report["nodes"].append({"path": _c.path, "name": _c.name, "type": _otype, "family": _fam})
-            if _fam == "TOP":
-                _tops.append(_c)
-        except Exception:
-            report["warnings"].append("node-enum: " + traceback.format_exc().splitlines()[-1])
-    # custom params
-    try:
-        for _c in _children:
-            # Guard per-node: customPars exists on most ops, but a single node that
-            # lacks it (or errors) must not abort the scan and lose every COMP's params.
-            try:
-                _cpars = getattr(_c, "customPars", None) or []
-            except Exception:
-                _cpars = []
-            for _par in _cpars:
-                try:
-                    _val = ""
-                    try: _val = str(_par.eval())
-                    except Exception: _val = str(_par.val)
-                    report["custom_params"].append({
-                        "comp": _c.name,
-                        "name": _par.name,
-                        "label": _par.label,
-                        "value": _val,
-                        "style": _par.style,
-                    })
-                except Exception:
-                    report["warnings"].append("custom-par: " + traceback.format_exc().splitlines()[-1])
-    except Exception:
-        report["warnings"].append("custom-params-block: " + traceback.format_exc().splitlines()[-1])
-    # I/O terminals: a node is a network *input* (source) when it has input connectors
-    # none of which are wired, and a network *output* (sink) when it has output
-    # connectors none of which are wired. (op.inputs/op.outputs are empty lists when
-    # unconnected, so iterating them never fires — inspect the connectors' state instead.)
-    try:
-        for _c in _children:
-            try:
-                _in_cons = getattr(_c, "inputConnectors", None) or []
-                if _in_cons and all(len(_k.connections) == 0 for _k in _in_cons):
-                    report["io"]["inputs"].append(_c.name)
-            except Exception:
-                pass
-            try:
-                _out_cons = getattr(_c, "outputConnectors", None) or []
-                if _out_cons and all(len(_k.connections) == 0 for _k in _out_cons):
-                    report["io"]["outputs"].append(_c.name)
-            except Exception:
-                pass
-    except Exception:
-        report["warnings"].append("io-block: " + traceback.format_exc().splitlines()[-1])
-    # file deps
-    try:
-        for _c in _children:
-            try:
-                for _par in _c.pars():
-                    try:
-                        if _par.isFile and str(_par.val).strip():
-                            import os as _os
-                            _fval = str(_par.val)
-                            report["file_deps"].append({
-                                "path": _c.path,
-                                "par": _par.name,
-                                "file": _fval,
-                                "exists": _os.path.isfile(_fval),
-                            })
-                    except Exception:
-                        pass
-            except Exception:
-                report["warnings"].append("file-deps-node: " + traceback.format_exc().splitlines()[-1])
-    except Exception:
-        report["warnings"].append("file-deps-block: " + traceback.format_exc().splitlines()[-1])
-    # output TOP: first out*/null* TOP, else last TOP
-    try:
-        _out_top = None
-        for _t in _tops:
-            if _t.name.startswith("out") or _t.name.startswith("null"):
-                _out_top = _t.path; break
-        if _out_top is None and _tops:
-            _out_top = _tops[-1].path
-        report["output_top"] = _out_top
-    except Exception:
-        report["warnings"].append("output-top: " + traceback.format_exc().splitlines()[-1])
-except SystemExit:
-    pass
-except Exception:
-    report["fatal"] = traceback.format_exc().splitlines()[-1]
-print(json.dumps(report))
-`;
-
-export function buildGenerateReadmeScript(payload: object): string {
-  return buildPayloadScript(README_SCRIPT, payload);
 }
 
 // ---------------------------------------------------------------------------
@@ -342,10 +215,14 @@ export function buildReadme(report: ReadmeReport, opts: BuildReadmeOpts = {}): s
 export async function generateReadmeImpl(ctx: ToolContext, args: GenerateReadmeArgs) {
   let report: ReadmeReport;
   try {
-    const script = buildGenerateReadmeScript({ path: args.path });
-    const exec = await ctx.client.executePythonScript(script, true);
-    report = parsePythonReport<ReadmeReport>(exec.stdout);
+    report = await ctx.client.getReadmeReport(args.path);
   } catch (err) {
+    if (isMissingEndpoint(err)) {
+      const suffix = err instanceof Error ? `: ${err.message}` : "";
+      return errorResult(
+        `generate_readme requires the typed GET /api/projects/{path}/readme route; upgrade or reload the installed TouchDesigner bridge${suffix}`,
+      );
+    }
     return errorResult(friendlyTdError(err));
   }
 
@@ -388,7 +265,7 @@ export const registerGenerateReadme: ToolRegistrar = (server, ctx) => {
     {
       title: "Generate project README",
       description:
-        "Produce a Markdown project document for any COMP or project: family/type counts, custom-parameter table, inputs/outputs, child inventory, external file dependencies, and an optional preview thumbnail of the output TOP. Use `include_mermaid` to add a Mermaid flowchart and `max_nodes` to cap large inventories. Returns the full Markdown on the structured channel under `markdown`.",
+        "Produce a Markdown project document for any COMP or project through typed GET /api/projects/{path}/readme: family/type counts, custom-parameter table, inputs/outputs, child inventory, external file dependencies, warnings, and an optional preview thumbnail of the output TOP. Use `include_mermaid` to add a Mermaid flowchart and `max_nodes` to cap large inventories. A missing README route means the installed bridge is stale and should be upgraded or reloaded.",
       inputSchema: generateReadmeSchema.shape,
       outputSchema: generateReadmeOutputSchema.shape,
       annotations: { readOnlyHint: true, openWorldHint: true },

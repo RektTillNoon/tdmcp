@@ -278,6 +278,46 @@ export const DatTextWriteSchema = z.object({
 });
 export type TdDatTextWrite = z.infer<typeof DatTextWriteSchema>;
 
+export const DatTextBindingSchema = z.object({
+  path: z.string(),
+  parent: z.string(),
+  file: z.string(),
+  synced: z.boolean().default(false),
+  loaded: z.boolean().default(false),
+  nodeX: z.number().default(0),
+  nodeY: z.number().default(0),
+  cell: z.array(z.number()).default([]),
+  occupied: z.number().int().default(0),
+  warnings: z.array(z.string()).default([]),
+});
+export type TdDatTextBinding = z.infer<typeof DatTextBindingSchema>;
+
+export const NodeSwapResultSchema = z.object({
+  node_path: z.string(),
+  new_type: z.string(),
+  old_type: z.string().optional(),
+  new_path: z.string().optional(),
+  preserved_parameters: z.array(z.string()).default([]),
+  dropped_parameters: z.array(z.string()).default([]),
+  reconnected_inputs: z.number().int().default(0),
+  reconnected_outputs: z.number().int().default(0),
+  failed_inputs: z.array(z.string()).default([]),
+  failed_outputs: z.array(z.string()).default([]),
+  warnings: z.array(z.string()).default([]),
+  fatal: z.string().optional(),
+});
+export type TdNodeSwapResult = z.infer<typeof NodeSwapResultSchema>;
+
+export const NodeDuplicateResultSchema = z.object({
+  source: z.string(),
+  copy: z.string(),
+  parent: z.string(),
+  name: z.string(),
+  nodeX: z.number().default(0),
+  nodeY: z.number().default(0),
+});
+export type TdNodeDuplicateResult = z.infer<typeof NodeDuplicateResultSchema>;
+
 // --- Structured bridge logs (GET /api/logs) ---
 export const BridgeLogLineSchema = z.object({
   source: z.string().default(""),
@@ -312,8 +352,8 @@ export const TransportStateSchema = z.object({
 export type TdTransportState = z.infer<typeof TransportStateSchema>;
 
 // --- System info (GET /api/system) ---
-// Combined gpu/monitors/performMode snapshot for inspect_gpu_and_displays and
-// the preview guard. Every section is optional so a subset request
+// Combined gpu/monitors/performMode/tempo snapshot for inspect_gpu_and_displays,
+// setlist export, and the preview guard. Every section is optional so a subset request
 // (?include=gpu) or a forward-compat older bridge that omits a field still
 // parses cleanly. Section-level errors surface as {error} dicts (mirrors the
 // legacy exec-stdout shape). `tdmcpPerformMode` is the advisory root-store flag
@@ -342,6 +382,7 @@ export const SystemInfoSchema = z.object({
     .nullable()
     .optional(),
   tdmcpPerformMode: z.boolean().nullable().optional(),
+  tempo: z.number().nullable().optional(),
 });
 export type TdSystemInfo = z.infer<typeof SystemInfoSchema>;
 
@@ -401,6 +442,54 @@ export const ProjectAnalysisSchema = z.object({
 });
 export type TdProjectAnalysis = z.infer<typeof ProjectAnalysisSchema>;
 
+// --- README report (GET /api/projects/<path>/readme) ---
+export const ReadmeNodeSchema = z.object({
+  path: z.string(),
+  name: z.string(),
+  type: z.string(),
+  family: z.string(),
+});
+export const ReadmeCustomParamSchema = z.object({
+  comp: z.string(),
+  name: z.string(),
+  label: z.string(),
+  value: z.string(),
+  style: z.string(),
+});
+export const ReadmeFileDepSchema = z.object({
+  path: z.string(),
+  par: z.string(),
+  file: z.string(),
+  exists: z.boolean(),
+});
+export const ReadmeReportSchema = z.object({
+  title_default: z.string(),
+  node_count: z.number().int(),
+  nodes: z.array(ReadmeNodeSchema).default([]),
+  custom_params: z.array(ReadmeCustomParamSchema).default([]),
+  io: z
+    .object({
+      inputs: z.array(z.string()).default([]),
+      outputs: z.array(z.string()).default([]),
+    })
+    .default({ inputs: [], outputs: [] }),
+  file_deps: z.array(ReadmeFileDepSchema).default([]),
+  output_top: z.string().nullable().default(null),
+  warnings: z.array(z.string()).default([]),
+  fatal: z.string().optional(),
+});
+export type TdReadmeReport = z.infer<typeof ReadmeReportSchema>;
+
+// --- COMP .tox export (POST /api/projects/<path>/tox) ---
+export const SaveToxReportSchema = z.object({
+  saved: z.string().nullable().optional(),
+  size: z.number().nullable().optional(),
+  comp_name: z.string().optional(),
+  warnings: z.array(z.string()).default([]),
+  fatal: z.string().optional(),
+});
+export type TdSaveToxReport = z.infer<typeof SaveToxReportSchema>;
+
 // --- Per-node runtime telemetry (GET /api/nodes/<path>/runtime) ---
 export const NodeRuntimeSchema = z.object({
   path: z.string(),
@@ -425,6 +514,17 @@ export const NodeRuntimeSchema = z.object({
   fatal: z.string().optional(),
 });
 export type TdNodeRuntime = z.infer<typeof NodeRuntimeSchema>;
+
+// --- Per-node CHOP channel values (GET /api/nodes/<path>/channels) ---
+export const NodeChannelsSchema = z.object({
+  path: z.string(),
+  type: z.string().default(""),
+  family: z.string().optional(),
+  channels: z.record(z.string(), z.number()).default({}),
+  warnings: z.array(z.string()).default([]),
+  fatal: z.string().optional(),
+});
+export type TdNodeChannels = z.infer<typeof NodeChannelsSchema>;
 
 // --- Custom-parameter readout (GET /api/nodes/<path>/custom_params) ---
 // Structured endpoint for serialize_network + inspect_component. Every field
@@ -515,3 +615,95 @@ export const SerializedNetworkSchema = z.object({
   fatal: z.string().optional(),
 });
 export type TdSerializedNetwork = z.infer<typeof SerializedNetworkSchema>;
+
+// --- Network rebuild (POST /api/network/<path>/rebuild) ---
+// Structured write-side counterpart to serialize_network. The bridge performs
+// constrained create -> parameter -> wire operations instead of running caller
+// supplied Python through /api/exec.
+export const NetworkRebuildReportSchema = z.object({
+  parent_path: z.string(),
+  created: z.array(z.string()).default([]),
+  wired: z.number().int().default(0),
+  params_set: z.number().int().default(0),
+  cleared: z.number().int().default(0),
+  warnings: z.array(z.string()).default([]),
+  fatal: z.string().optional(),
+});
+export type TdNetworkRebuildReport = z.infer<typeof NetworkRebuildReportSchema>;
+
+// --- Network repair (POST /api/network/<path>/repair) ---
+export const NetworkRepairStepSchema = z.object({
+  node: z.string(),
+  error: z.string(),
+  planned_fix: z.string(),
+  kind: z.string(),
+  applied: z.boolean(),
+  reverted: z.boolean().optional(),
+});
+
+export const NetworkRepairRemainingErrorSchema = z.object({
+  node: z.string(),
+  error: z.string(),
+});
+
+export const NetworkRepairReportSchema = z.object({
+  parent_path: z.string(),
+  dry_run: z.boolean(),
+  max_steps: z.number().int(),
+  errors_before: z.number().int(),
+  errors_after: z.number().int(),
+  steps: z.array(NetworkRepairStepSchema).default([]),
+  remaining: z.array(NetworkRepairRemainingErrorSchema).default([]),
+  warnings: z.array(z.string()).default([]),
+  rolled_back: z.boolean().default(false),
+  fatal: z.string().optional(),
+});
+export type TdNetworkRepairReport = z.infer<typeof NetworkRepairReportSchema>;
+
+// --- Preset morph authoring (POST /api/preset_morph) ---
+export const PresetMorphReportSchema = z.object({
+  action: z.string(),
+  container: z.string().nullable().optional(),
+  target: z.string().nullable().optional(),
+  slot: z.string().optional(),
+  slots: z.array(z.string()).default([]),
+  captured: z.array(z.string()).optional(),
+  skipped: z.array(z.string()).optional(),
+  restored: z.array(z.string()).optional(),
+  weights: z.record(z.string(), z.number()).optional(),
+  morph_seconds: z.number().optional(),
+  quantize: z.enum(["beat", "bar"]).optional(),
+  scheduled_in: z.number().optional(),
+  interpolation: z.string().optional(),
+  deleted: z.string().optional(),
+  warnings: z.array(z.string()).default([]),
+  fatal: z.string().optional(),
+});
+export type TdPresetMorphReport = z.infer<typeof PresetMorphReportSchema>;
+
+// --- Morph-pack bridge operations (GET/POST /api/nodes/<path>/morph_pack) ---
+export const MorphPackReadReportSchema = z.object({
+  container: z.string().optional(),
+  target: z.string().optional(),
+  target_optype: z.string().optional(),
+  interpolation: z.string().optional(),
+  slots: z.array(z.string()).default([]),
+  params_by_slot: z.record(z.string(), z.record(z.string(), z.number())).default({}),
+  container_missing: z.boolean().optional(),
+  warnings: z.array(z.string()).default([]),
+  fatal: z.string().optional(),
+});
+export type TdMorphPackReadReport = z.infer<typeof MorphPackReadReportSchema>;
+
+export const MorphPackWriteReportSchema = z.object({
+  container: z.string().optional(),
+  target: z.string().optional(),
+  container_missing: z.boolean().optional(),
+  built: z.boolean().optional(),
+  interpolation: z.string().optional(),
+  slots_written: z.array(z.string()).default([]),
+  slots_skipped: z.array(z.string()).default([]),
+  warnings: z.array(z.string()).default([]),
+  fatal: z.string().optional(),
+});
+export type TdMorphPackWriteReport = z.infer<typeof MorphPackWriteReportSchema>;

@@ -81,7 +81,7 @@ class FakeSmokeClient {
     };
   }
 
-  async getSystemInfo(include?: Array<"gpu" | "monitors" | "performMode">) {
+  async getSystemInfo(include?: Array<"gpu" | "monitors" | "performMode" | "tempo">) {
     this.systemIncludes.push(include);
     return {
       gpu: { name: "Test GPU", driver: null, memory: null },

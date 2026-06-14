@@ -1,6 +1,6 @@
 import { z } from "zod";
+import { isMissingEndpoint, missingEndpointError } from "../../td-client/types.js";
 import { extractFencedBlock } from "../../vault/frontmatter.js";
-import { buildPayloadScript, parsePythonReport } from "../pythonReport.js";
 import { errorResult, guardTd, jsonResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
 import { readNoteSafe, requireVault } from "./shared.js";
@@ -18,59 +18,65 @@ export const syncPresetsVaultSchema = z.object({
 type SyncPresetsVaultArgs = z.infer<typeof syncPresetsVaultSchema>;
 
 type PresetMap = Record<string, Record<string, unknown>>;
-interface ExportReport {
-  comp: string;
-  presets: PresetMap;
-  fatal?: string;
-}
-interface ImportReport {
-  comp: string;
-  imported: string[];
-  presets: string[];
-  fatal?: string;
+interface PresetStorageReport {
+  ok: boolean;
+  data?: Record<string, unknown> | null;
+  error?: string;
+  warnings?: string[];
 }
 
 // Presets are stored under the same COMP storage key manage_presets uses
 // ("tdmcp_presets"), as { presetName: { parName: value } }.
-const EXPORT_SCRIPT = `
-import json, base64, traceback
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode("utf-8"))
-report = {"comp": _p["comp"], "presets": {}}
-try:
-    _c = op(_p["comp"])
-    if _c is None:
-        report["fatal"] = "COMP not found: " + _p["comp"]
-    else:
-        report["presets"] = dict(_c.fetch("tdmcp_presets", {}))
-except Exception:
-    report["fatal"] = traceback.format_exc().splitlines()[-1]
-print(json.dumps(report))
-`;
-
-const IMPORT_SCRIPT = `
-import json, base64, traceback
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode("utf-8"))
-report = {"comp": _p["comp"], "imported": [], "presets": []}
-try:
-    _c = op(_p["comp"])
-    if _c is None:
-        report["fatal"] = "COMP not found: " + _p["comp"]
-    else:
-        _store = dict(_c.fetch("tdmcp_presets", {}))
-        for _name, _vals in _p["presets"].items():
-            _store[_name] = _vals
-            report["imported"].append(_name)
-        _c.store("tdmcp_presets", _store)
-        report["presets"] = sorted(_store.keys())
-except Exception:
-    report["fatal"] = traceback.format_exc().splitlines()[-1]
-print(json.dumps(report))
-`;
+const PRESETS_KEY = "tdmcp_presets";
 
 function notePathFor(comp: string, note?: string): string {
   if (note) return note.endsWith(".md") ? note : `${note}.md`;
   const base = comp.replace(/^\//, "").replace(/[^a-zA-Z0-9._-]+/g, "_") || "project";
   return `Presets/${base}.md`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parsePresetMap(value: unknown): PresetMap | string {
+  if (value === undefined || value === null) return {};
+  if (!isRecord(value)) return "preset storage is not an object";
+  const presets: PresetMap = {};
+  for (const [name, params] of Object.entries(value)) {
+    if (!isRecord(params)) return `preset ${JSON.stringify(name)} is not an object`;
+    presets[name] = params;
+  }
+  return presets;
+}
+
+async function storageRequest(
+  ctx: ToolContext,
+  action: "get" | "set",
+  compPath: string,
+  value?: PresetMap,
+): Promise<PresetStorageReport> {
+  try {
+    return await ctx.client.manageComponentStorage(compPath, action, PRESETS_KEY, value);
+  } catch (err) {
+    if (isMissingEndpoint(err)) {
+      const suffix = err instanceof Error ? `: ${err.message}` : "";
+      throw missingEndpointError(
+        `sync_presets_vault requires the typed POST /api/storage route; upgrade or reload the installed TouchDesigner bridge${suffix}`,
+        err,
+      );
+    }
+    throw err;
+  }
+}
+
+function readStoragePresets(report: PresetStorageReport): PresetMap | string {
+  if (!report.ok) {
+    if (/key not found/.test(report.error ?? "")) return {};
+    return report.error ?? "Unknown bridge storage error";
+  }
+  const raw = report.data?.[PRESETS_KEY];
+  return parsePresetMap(raw);
 }
 
 export async function syncPresetsVaultImpl(ctx: ToolContext, args: SyncPresetsVaultArgs) {
@@ -82,12 +88,12 @@ export async function syncPresetsVaultImpl(ctx: ToolContext, args: SyncPresetsVa
   if (args.action === "export") {
     return guardTd(
       async () => {
-        const script = buildPayloadScript(EXPORT_SCRIPT, { comp: args.comp_path });
-        const exec = await ctx.client.executePythonScript(script, true);
-        return parsePythonReport<ExportReport>(exec.stdout);
+        const storage = await storageRequest(ctx, "get", args.comp_path);
+        const presets = readStoragePresets(storage);
+        if (typeof presets === "string") throw new Error(presets);
+        return { comp: args.comp_path, presets, warnings: storage.warnings ?? [] };
       },
       (report) => {
-        if (report.fatal) return errorResult(`Export failed: ${report.fatal}`);
         const names = Object.keys(report.presets);
         if (names.length === 0) {
           return errorResult(
@@ -103,6 +109,7 @@ export async function syncPresetsVaultImpl(ctx: ToolContext, args: SyncPresetsVa
         return jsonResult(`Exported ${names.length} preset(s) from ${args.comp_path} to ${rel}.`, {
           path: rel,
           presets: names,
+          warnings: report.warnings,
         });
       },
     );
@@ -127,15 +134,28 @@ export async function syncPresetsVaultImpl(ctx: ToolContext, args: SyncPresetsVa
 
   return guardTd(
     async () => {
-      const script = buildPayloadScript(IMPORT_SCRIPT, { comp: args.comp_path, presets });
-      const exec = await ctx.client.executePythonScript(script, true);
-      return parsePythonReport<ImportReport>(exec.stdout);
+      const currentStorage = await storageRequest(ctx, "get", args.comp_path);
+      const current = readStoragePresets(currentStorage);
+      if (typeof current === "string") throw new Error(current);
+      const merged = { ...current, ...presets };
+      const written = await storageRequest(ctx, "set", args.comp_path, merged);
+      if (!written.ok) throw new Error(written.error ?? "Unknown bridge storage error");
+      return {
+        comp: args.comp_path,
+        imported: Object.keys(presets),
+        presets: Object.keys(merged).sort(),
+        warnings: [...(currentStorage.warnings ?? []), ...(written.warnings ?? [])],
+      };
     },
     (report) => {
-      if (report.fatal) return errorResult(`Import failed: ${report.fatal}`);
       return jsonResult(
         `Imported ${report.imported.length} preset(s) into ${args.comp_path} from ${rel}.`,
-        { path: rel, imported: report.imported, presets: report.presets },
+        {
+          path: rel,
+          imported: report.imported,
+          presets: report.presets,
+          warnings: report.warnings,
+        },
       );
     },
   );
@@ -147,7 +167,7 @@ export const registerSyncPresetsVault: ToolRegistrar = (server, ctx) => {
     {
       title: "Sync presets with the vault",
       description:
-        "Bridge a COMP's manage_presets snapshots with the Obsidian vault. With action 'export' it READS TD storage and WRITES a Markdown note (diffable, shareable) under Presets/; with action 'import' it READS that note and WRITES the presets back into TD storage (merging by name). Returns the note path plus the affected preset names. Use this to version-control or share presets across machines; use manage_presets to capture/recall them live. Requires a configured TDMCP_VAULT_PATH.",
+        "Bridge a COMP's manage_presets snapshots with the Obsidian vault through typed COMP storage reads/writes. With action 'export' it READS TD storage and WRITES a Markdown note (diffable, shareable) under Presets/; with action 'import' it READS that note and WRITES the presets back into TD storage (merging by name). Returns the note path plus the affected preset names. Use this to version-control or share presets across machines; use manage_presets to capture/recall them live. Requires a configured TDMCP_VAULT_PATH.",
       inputSchema: syncPresetsVaultSchema.shape,
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },

@@ -86,6 +86,53 @@ session we validated manually:
   `GET /api/nodes/{path}/runtime` for per-operator cook/runtime telemetry.
   `get_bridge_logs` now requires typed `GET /api/logs` for structured cook
   errors and warnings.
+  `get_inline_preview` now composes the typed preview/runtime/errors/node-detail
+  and parameter-mode routes instead of running an embedded `/api/exec` collector.
+  `watch_node` now uses typed runtime, parameter-mode and
+  `GET /api/nodes/{path}/channels` channel reads for short-window telemetry.
+  `generate_readme` and `make_portable_tox` package README generation now use
+  typed `GET /api/projects/{path}/readme` for project/COMP inventory instead of
+  an embedded `/api/exec` collector.
+  `make_portable_tox`, `export_look_tox`, and `save_component_to_vault` now save
+  COMP packages through typed `POST /api/projects/{path}/tox`, replacing their
+  embedded save scripts with a constrained `.tox` export endpoint.
+  Live COMP auto-tagging in `auto_tag_library_asset` and
+  `save_component_to_vault auto_tag:true` now reuses typed `POST /api/serialize`
+  instead of an embedded child-capture script.
+  `project_documentation_site` now reads nodes and wires through typed
+  `GET /api/network/{path}/topology` instead of an embedded topology-walk script.
+  `save_recipe_to_vault` and `scaffold_recipe_from_network` now reuse typed
+  serialization plus typed DAT-text reads for recipe capture, including nested
+  geometry SOP render flags, instead of posting read-only capture scripts to
+  `/api/exec`.
+  `sync_presets_vault` now exports/imports `tdmcp_presets` through typed
+  `POST /api/storage` rather than embedding COMP-storage read/write scripts.
+  `export_setlist_to_vault` now reads `tdmcp_cues` through typed
+  `POST /api/storage` and project tempo through
+  `GET /api/system?include=tempo`, replacing its embedded cue/tempo collector.
+  `bind_vault_text` now creates and file-binds Text DATs through typed
+  `POST /api/text_dat_binding`, with bridge-owned layout, sync, and load-pulse
+  behavior instead of a follow-up `/api/exec` script.
+  `swap_operator` now uses typed `POST /api/nodes/{path}/swap` for constrained
+  in-place operator replacement, preserving name, layout, compatible parameters,
+  and wires without posting an implementation script through `/api/exec`.
+  `duplicate_network` now uses typed `POST /api/nodes/{path}/duplicate` for
+  native node/COMP copies with bridge-owned deterministic layout instead of
+  posting a `parent.copy` script through `/api/exec`.
+  `rebuild_network` now uses typed `POST /api/network/{path}/rebuild` for
+  constrained create, parameter, layout, clear, and wire operations from a
+  serialize spec instead of posting the rebuild implementation through
+  `/api/exec`.
+  `repair_network` now uses typed `POST /api/network/{path}/repair` for its
+  bounded cook-error repair loop, preserving dry-run defaults, safe-fix
+  classification, and rollback-on-no-improvement without posting the repair
+  implementation through `/api/exec`.
+  `morph_pack` now uses typed `GET/POST /api/nodes/{path}/morph_pack` to read,
+  write, and build preset-morph slot tables for portable vault packs, replacing
+  its probe/build/write `/api/exec` sequence.
+  `create_preset_morph` now uses typed `POST /api/preset_morph` for build,
+  store, recall, set_weights, list, and delete actions, replacing its embedded
+  preset-morph implementation script.
   Custom-parameter definitions remain on the typed
   `GET /api/nodes/{path}/custom_params` route. Missing routes are treated as a
   stale bridge that should be upgraded or reloaded.

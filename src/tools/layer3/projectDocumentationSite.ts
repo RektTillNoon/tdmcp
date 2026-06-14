@@ -3,7 +3,6 @@ import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import { capturePreview } from "../../feedback/previewCapture.js";
 import { friendlyTdError } from "../../td-client/types.js";
-import { buildPayloadScript, parsePythonReport } from "../pythonReport.js";
 import { errorResult, jsonResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
 
@@ -50,56 +49,6 @@ export interface DocSiteReport {
   connections: DocSiteConnection[];
   warnings: string[];
   fatal?: string;
-}
-
-// ---------------------------------------------------------------------------
-// Python script: walk the direct children in ONE pass inside TD and report
-// nodes + connections. Mirrors the bridge's get_network_topology connector walk
-// (child.inputConnectors -> .connections -> cab.outOP.path), so the edge data
-// matches what document_network/generate_readme already rely on. Every section
-// is guarded so a single bad node lands in warnings[] instead of dropping the
-// whole report.
-// ---------------------------------------------------------------------------
-const DOC_SITE_SCRIPT = `
-import json, base64, traceback
-_p = json.loads(base64.b64decode("__PAYLOAD_B64__").decode("utf-8"))
-report = {"nodes": [], "connections": [], "warnings": []}
-try:
-    _root = op(_p["parent_path"])
-    if _root is None:
-        report["fatal"] = "Network not found: " + str(_p["parent_path"])
-        print(json.dumps(report)); raise SystemExit
-    _children = list(_root.children)
-    for _c in _children:
-        try:
-            _otype = getattr(_c, "OPType", None) or _c.type
-            report["nodes"].append({"path": _c.path, "type": _otype, "name": _c.name})
-        except Exception:
-            report["warnings"].append("node-enum: " + traceback.format_exc().splitlines()[-1])
-    for _c in _children:
-        try:
-            for _inconn in getattr(_c, "inputConnectors", None) or []:
-                for _cab in _inconn.connections:
-                    try:
-                        _src = _cab.outOP
-                        if _src is not None:
-                            report["connections"].append({
-                                "source_path": _src.path,
-                                "target_path": _c.path,
-                            })
-                    except Exception:
-                        report["warnings"].append("conn: " + traceback.format_exc().splitlines()[-1])
-        except Exception:
-            report["warnings"].append("conn-node: " + traceback.format_exc().splitlines()[-1])
-except SystemExit:
-    pass
-except Exception:
-    report["fatal"] = traceback.format_exc().splitlines()[-1]
-print(json.dumps(report))
-`;
-
-export function buildDocSiteScript(payload: object): string {
-  return buildPayloadScript(DOC_SITE_SCRIPT, payload);
 }
 
 // ---------------------------------------------------------------------------
@@ -233,9 +182,8 @@ export async function projectDocumentationSiteImpl(
 
   let report: DocSiteReport;
   try {
-    const script = buildDocSiteScript({ parent_path: safeArgs.parent_path });
-    const exec = await ctx.client.executePythonScript(script, true);
-    report = parsePythonReport<DocSiteReport>(exec.stdout);
+    const topology = await ctx.client.getNetworkTopology(safeArgs.parent_path);
+    report = { nodes: topology.nodes, connections: topology.connections, warnings: [] };
   } catch (err) {
     return errorResult(friendlyTdError(err));
   }
@@ -331,7 +279,7 @@ export const registerProjectDocumentationSite: ToolRegistrar = (server, ctx) => 
     {
       title: "Project documentation site",
       description:
-        "Compose a one-folder handoff/portfolio documentation PACKAGE for a network: a README.md (title, node count, per-family summary, how-to-load note), a topology.md with a Mermaid graph of the connections, and - when include_thumbnails is set - preview PNGs of output TOPs under thumbs/ linked from gallery.md, all written into out_dir. Unlike generate_readme (a single file), this assembles a small multi-file site folder for sharing or archiving a project.",
+        "Compose a one-folder handoff/portfolio documentation PACKAGE for a network through typed GET /api/network/{path}/topology: a README.md (title, node count, per-family summary, how-to-load note), a topology.md with a Mermaid graph of the connections, and - when include_thumbnails is set - preview PNGs of output TOPs under thumbs/ linked from gallery.md, all written into out_dir. Unlike generate_readme (a single file), this assembles a small multi-file site folder for sharing or archiving a project.",
       inputSchema: projectDocumentationSiteSchema.shape,
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },

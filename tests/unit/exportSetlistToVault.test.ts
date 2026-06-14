@@ -63,11 +63,38 @@ function withVault(fn: (vault: Vault) => Promise<void>): Promise<void> {
   );
 }
 
-function mockExec(report: Record<string, unknown>): void {
+function mockCueStorage(value: unknown, warnings: string[] = []): void {
   server.use(
-    http.post(`${TD_BASE}/api/exec`, () =>
-      HttpResponse.json({ ok: true, data: { result: null, stdout: JSON.stringify(report) } }),
+    http.post(`${TD_BASE}/api/storage`, async ({ request }) => {
+      const body = (await request.json()) as { action: string; key?: string };
+      if (body.action !== "get" || body.key !== "tdmcp_cues") {
+        return HttpResponse.json({ ok: true, data: { ok: false, error: "unexpected request" } });
+      }
+      return HttpResponse.json({
+        ok: true,
+        data: { ok: true, data: { tdmcp_cues: value }, warnings },
+      });
+    }),
+  );
+}
+
+function mockCueStorageError(error: string): void {
+  server.use(
+    http.post(`${TD_BASE}/api/storage`, () =>
+      HttpResponse.json({ ok: true, data: { ok: false, data: null, error, warnings: [] } }),
     ),
+  );
+}
+
+function mockTempo(tempo: number | null): void {
+  server.use(
+    http.get(`${TD_BASE}/api/system`, ({ request }) => {
+      const include = new URL(request.url).searchParams.get("include");
+      if (include !== "tempo") {
+        return HttpResponse.json({ ok: true, data: {} });
+      }
+      return HttpResponse.json({ ok: true, data: { tempo } });
+    }),
   );
 }
 
@@ -106,13 +133,7 @@ describe("exportSetlistToVaultImpl — no vault", () => {
 describe("exportSetlistToVaultImpl — bridge fatal", () => {
   it("returns isError when the bridge reports a fatal and never throws", async () => {
     await withVault(async (vault) => {
-      mockExec({
-        comp: "/project1",
-        cues: [],
-        tempo: null,
-        warnings: [],
-        fatal: "COMP not found: /project1",
-      });
+      mockCueStorageError("operator not found: /project1");
       const result = await exportSetlistToVaultImpl(ctxWith(vault), {
         target: "/project1",
         note: "Friday Set",
@@ -121,6 +142,7 @@ describe("exportSetlistToVaultImpl — bridge fatal", () => {
       });
       expect(result.isError).toBe(true);
       expect(textOf(result)).toContain("Export failed");
+      expect(textOf(result)).toContain("operator not found");
     });
   });
 });
@@ -130,11 +152,11 @@ describe("exportSetlistToVaultImpl — bridge fatal", () => {
 describe("exportSetlistToVaultImpl — happy path", () => {
   it("writes a setlist note that import_setlist can parse (tracks + title)", async () => {
     await withVault(async (vault) => {
-      const cues = [
-        { name: "Intro", params: { level: 0.5, hue: 0.0 } },
-        { name: "Drop", params: { level: 1.0, hue: 0.7 } },
-      ];
-      mockExec({ comp: "/project1/ctrl", cues, tempo: 128, warnings: [] });
+      mockCueStorage({
+        Intro: { level: 0.5, hue: 0.0 },
+        Drop: { level: 1.0, hue: 0.7 },
+      });
+      mockTempo(128);
 
       const result = await exportSetlistToVaultImpl(ctxWith(vault), {
         target: "/project1/ctrl",
@@ -153,8 +175,8 @@ describe("exportSetlistToVaultImpl — happy path", () => {
       const tracks = parsed.data.tracks as Array<{ title?: string; bpm?: number }>;
       expect(Array.isArray(tracks)).toBe(true);
       expect(tracks).toHaveLength(2);
-      expect(tracks[0]?.title).toBe("Intro");
-      expect(tracks[1]?.title).toBe("Drop");
+      expect(tracks[0]?.title).toBe("Drop");
+      expect(tracks[1]?.title).toBe("Intro");
       // bpm should be present because tempo was provided
       expect(tracks[0]?.bpm).toBe(128);
 
@@ -167,9 +189,7 @@ describe("exportSetlistToVaultImpl — happy path", () => {
 
       // Structured JSON data
       const data = jsonOf<{ cues: string[]; path: string; tempo: number }>(result);
-      // Bridge returns cues in sorted order; mock sends ["Intro","Drop"] → both present
-      expect(data.cues).toEqual(expect.arrayContaining(["Intro", "Drop"]));
-      expect(data.cues).toHaveLength(2);
+      expect(data.cues).toEqual(["Drop", "Intro"]);
       expect(data.path).toBe("Setlists/Friday Set.md");
       expect(data.tempo).toBe(128);
     });
@@ -177,12 +197,7 @@ describe("exportSetlistToVaultImpl — happy path", () => {
 
   it("omits bpm from tracks when include_tempo is false", async () => {
     await withVault(async (vault) => {
-      mockExec({
-        comp: "/project1/ctrl",
-        cues: [{ name: "Verse", params: { x: 1 } }],
-        tempo: null,
-        warnings: [],
-      });
+      mockCueStorage({ Verse: { x: 1 } });
 
       const result = await exportSetlistToVaultImpl(ctxWith(vault), {
         target: "/project1/ctrl",
@@ -200,7 +215,8 @@ describe("exportSetlistToVaultImpl — happy path", () => {
 
   it("writes a note with zero cues and does not error", async () => {
     await withVault(async (vault) => {
-      mockExec({ comp: "/project1", cues: [], tempo: null, warnings: [] });
+      mockCueStorage({});
+      mockTempo(null);
 
       const result = await exportSetlistToVaultImpl(ctxWith(vault), {
         target: "/project1",
@@ -216,25 +232,26 @@ describe("exportSetlistToVaultImpl — happy path", () => {
     });
   });
 
-  it("payload sent to the bridge contains the right comp and include_tempo fields", async () => {
+  it("uses typed storage and system routes and never calls /api/exec", async () => {
     await withVault(async (vault) => {
-      let capturedScript = "";
+      let storageBody: unknown;
+      let systemInclude: string | null = null;
+      let execHits = 0;
       server.use(
-        http.post(`${TD_BASE}/api/exec`, async ({ request }) => {
-          const body = (await request.json()) as { script: string };
-          capturedScript = body.script ?? "";
+        http.post(`${TD_BASE}/api/storage`, async ({ request }) => {
+          storageBody = await request.json();
           return HttpResponse.json({
             ok: true,
-            data: {
-              result: null,
-              stdout: JSON.stringify({
-                comp: "/project1/panel",
-                cues: [{ name: "A", params: { v: 1 } }],
-                tempo: 90,
-                warnings: [],
-              }),
-            },
+            data: { ok: true, data: { tdmcp_cues: { A: { v: 1 } } }, warnings: [] },
           });
+        }),
+        http.get(`${TD_BASE}/api/system`, ({ request }) => {
+          systemInclude = new URL(request.url).searchParams.get("include");
+          return HttpResponse.json({ ok: true, data: { tempo: 90 } });
+        }),
+        http.post(`${TD_BASE}/api/exec`, () => {
+          execHits += 1;
+          return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
         }),
       );
 
@@ -245,15 +262,63 @@ describe("exportSetlistToVaultImpl — happy path", () => {
         include_tempo: true,
       });
 
-      // Extract the base64 payload from the script
-      const b64Match = /b64decode\("([^"]+)"\)/.exec(capturedScript);
-      expect(b64Match).not.toBeNull();
-      const payload = JSON.parse(
-        Buffer.from(b64Match?.[1] ?? "", "base64").toString("utf8"),
-      ) as Record<string, unknown>;
+      expect(storageBody).toEqual({
+        path: "/project1/panel",
+        action: "get",
+        key: "tdmcp_cues",
+        value: null,
+      });
+      expect(systemInclude).toBe("tempo");
+      expect(execHits).toBe(0);
+    });
+  });
 
-      expect(payload.comp).toBe("/project1/panel");
-      expect(payload.include_tempo).toBe(true);
+  it("reports stale bridge when /api/storage is missing and never calls exec", async () => {
+    await withVault(async (vault) => {
+      let execHits = 0;
+      server.use(
+        http.post(`${TD_BASE}/api/exec`, () => {
+          execHits += 1;
+          return HttpResponse.json({ ok: true, data: { result: null, stdout: "{}" } });
+        }),
+      );
+
+      const result = await exportSetlistToVaultImpl(ctxWith(vault), {
+        target: "/project1/panel",
+        note: "Stale Storage",
+        folder: "Setlists",
+        include_tempo: true,
+      });
+
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain("POST /api/storage");
+      expect(textOf(result)).toContain("upgrade or reload");
+      expect(execHits).toBe(0);
+    });
+  });
+
+  it("reports stale bridge when /api/system lacks tempo support and never calls exec", async () => {
+    await withVault(async (vault) => {
+      let execHits = 0;
+      mockCueStorage({ A: { v: 1 } });
+      server.use(
+        http.post(`${TD_BASE}/api/exec`, () => {
+          execHits += 1;
+          return HttpResponse.json({ ok: true, data: { result: null, stdout: "{}" } });
+        }),
+      );
+
+      const result = await exportSetlistToVaultImpl(ctxWith(vault), {
+        target: "/project1/panel",
+        note: "Stale Tempo",
+        folder: "Setlists",
+        include_tempo: true,
+      });
+
+      expect(result.isError).toBe(true);
+      expect(textOf(result)).toContain("GET /api/system");
+      expect(textOf(result)).toContain("upgrade or reload");
+      expect(execHits).toBe(0);
     });
   });
 });

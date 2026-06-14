@@ -1,5 +1,6 @@
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TdApiError } from "../../src/td-client/types.js";
 import {
   registerWatchNode,
   watchNodeImpl,
@@ -8,12 +9,33 @@ import {
 import type { ToolContext } from "../../src/tools/types.js";
 import { silentLogger } from "../../src/utils/logger.js";
 
-function fakeCtx(exec: ReturnType<typeof vi.fn>): ToolContext {
-  return { client: { executePythonScript: exec }, logger: silentLogger } as unknown as ToolContext;
+interface FakeWatchClient {
+  getNodeRuntime: ReturnType<typeof vi.fn>;
+  readParameterModes: ReturnType<typeof vi.fn>;
+  getNodeChannels: ReturnType<typeof vi.fn>;
+}
+
+function fakeCtx(client: FakeWatchClient): ToolContext {
+  return { client, logger: silentLogger } as unknown as ToolContext;
 }
 
 function dataOf(result: CallToolResult) {
   return (result as { structuredContent?: Record<string, unknown> }).structuredContent ?? {};
+}
+
+function textOf(result: CallToolResult): string {
+  return result.content
+    .filter((c): c is { type: "text"; text: string } => c.type === "text")
+    .map((c) => c.text)
+    .join("\n");
+}
+
+function makeClient(): FakeWatchClient {
+  return {
+    getNodeRuntime: vi.fn(),
+    readParameterModes: vi.fn(),
+    getNodeChannels: vi.fn(),
+  };
 }
 
 describe("watchNodeSchema", () => {
@@ -40,61 +62,71 @@ describe("watchNodeImpl", () => {
     vi.useRealTimers();
   });
 
-  it("samples runtime state, parameters, and channels across deterministic intervals", async () => {
-    const exec = vi
-      .fn()
-      .mockImplementationOnce(async () => {
-        vi.advanceTimersByTime(7);
-        return {
-          stdout: JSON.stringify({
-            path: "/project1/audio1",
-            type: "audiodeviceinCHOP",
-            family: "CHOP",
-            state: {
-              cook_time_ms: 0.5,
-              cook_count: 10,
-              num_chans: 2,
-              num_samples: 512,
-              errors: [],
-            },
-            parameters: { active: true, gain: 0.8 },
-            channels: { chan1: 0.25, chan2: 0.75 },
-            warnings: [],
-          }),
-        };
+  it("samples typed runtime state, parameters, and channels across intervals", async () => {
+    const client = makeClient();
+    client.getNodeRuntime
+      .mockResolvedValueOnce({
+        path: "/project1/audio1",
+        type: "audiodeviceinCHOP",
+        family: "CHOP",
+        cook_time_ms: 0.5,
+        cook_count: 10,
+        num_chans: 2,
+        num_samples: 512,
+        errors: [],
+        warnings: [],
       })
-      .mockImplementationOnce(async () => {
-        vi.advanceTimersByTime(11);
-        return {
-          stdout: JSON.stringify({
-            path: "/project1/audio1",
-            type: "audiodeviceinCHOP",
-            family: "CHOP",
-            state: {
-              cook_time_ms: 0.75,
-              cook_count: 11,
-              num_chans: 2,
-              num_samples: 512,
-              errors: [],
-            },
-            parameters: { active: true, gain: 0.8 },
-            channels: { chan1: 0.3, chan2: 0.7 },
-            warnings: [],
-          }),
-        };
+      .mockResolvedValueOnce({
+        path: "/project1/audio1",
+        type: "audiodeviceinCHOP",
+        family: "CHOP",
+        cook_time_ms: 0.75,
+        cook_count: 11,
+        num_chans: 2,
+        num_samples: 512,
+        errors: [],
+        warnings: [],
+      });
+    client.readParameterModes.mockResolvedValue({
+      path: "/project1/audio1",
+      type: "audiodeviceinCHOP",
+      name: "audio1",
+      parameters: [
+        { name: "active", mode: "CONSTANT", value: true },
+        { name: "gain", mode: "CONSTANT", value: 0.8 },
+      ],
+      warnings: [],
+    });
+    client.getNodeChannels
+      .mockResolvedValueOnce({
+        path: "/project1/audio1",
+        type: "audiodeviceinCHOP",
+        family: "CHOP",
+        channels: { chan1: 0.25, chan2: 0.75 },
+        warnings: [],
+      })
+      .mockResolvedValueOnce({
+        path: "/project1/audio1",
+        type: "audiodeviceinCHOP",
+        family: "CHOP",
+        channels: { chan1: 0.3, chan2: 0.7 },
+        warnings: [],
       });
 
-    const promise = watchNodeImpl(fakeCtx(exec), {
+    const promise = watchNodeImpl(fakeCtx(client), {
       path: "/project1/audio1",
       samples: 2,
       interval_ms: 50,
+      parameter_keys: ["gain"],
+      channel_keys: ["chan1", "chan2"],
     });
     await vi.runAllTimersAsync();
     const result = await promise;
 
     expect(result.isError).toBeFalsy();
-    expect(exec).toHaveBeenCalledTimes(2);
-    expect(String(exec.mock.calls[0]?.[0])).not.toContain("* 1000.0");
+    expect(client.getNodeRuntime).toHaveBeenCalledTimes(2);
+    expect(client.readParameterModes).toHaveBeenCalledWith("/project1/audio1", ["gain"], false);
+    expect(client.getNodeChannels).toHaveBeenCalledWith("/project1/audio1", ["chan1", "chan2"]);
 
     const data = dataOf(result) as {
       path: string;
@@ -113,8 +145,8 @@ describe("watchNodeImpl", () => {
     expect(data.path).toBe("/project1/audio1");
     expect(data.collected_samples).toBe(2);
     expect(data.interval_ms).toBe(50);
-    expect(data.window_ms).toBe(68);
-    expect(data.snapshots.map((s) => s.elapsed_ms)).toEqual([7, 68]);
+    expect(data.window_ms).toBe(50);
+    expect(data.snapshots.map((s) => s.elapsed_ms)).toEqual([0, 50]);
     expect(data.snapshots[0]).toMatchObject({
       sample_index: 0,
       state: { cook_count: 10, num_chans: 2 },
@@ -128,19 +160,31 @@ describe("watchNodeImpl", () => {
     });
   });
 
-  it("falls forward when channel and runtime attributes are absent", async () => {
-    const exec = vi.fn(async () => ({
-      stdout: JSON.stringify({
-        path: "/project1/text1",
-        type: "textDAT",
-        family: "DAT",
-        state: { errors: [] },
-        parameters: {},
-        warnings: ["cookTime unavailable", "channels unavailable: operator has no chans() method"],
-      }),
-    }));
+  it("falls forward when channels are unavailable on a non-CHOP operator", async () => {
+    const client = makeClient();
+    client.getNodeRuntime.mockResolvedValue({
+      path: "/project1/text1",
+      type: "textDAT",
+      family: "DAT",
+      errors: [],
+      warnings: [],
+    });
+    client.readParameterModes.mockResolvedValue({
+      path: "/project1/text1",
+      type: "textDAT",
+      name: "text1",
+      parameters: [],
+      warnings: [],
+    });
+    client.getNodeChannels.mockResolvedValue({
+      path: "/project1/text1",
+      type: "textDAT",
+      family: "DAT",
+      channels: {},
+      warnings: ["channels unavailable: operator has no chans() method"],
+    });
 
-    const result = await watchNodeImpl(fakeCtx(exec), {
+    const result = await watchNodeImpl(fakeCtx(client), {
       path: "/project1/text1",
       samples: 1,
       interval_ms: 16,
@@ -161,28 +205,70 @@ describe("watchNodeImpl", () => {
     expect(data.snapshots[0]?.state).toEqual({ errors: [] });
     expect(data.snapshots[0]?.parameters).toEqual({});
     expect(data.snapshots[0]?.channels).toEqual({});
-    expect(data.snapshots[0]?.warnings).toEqual(expect.arrayContaining(["cookTime unavailable"]));
+    expect(data.snapshots[0]?.warnings).toEqual(
+      expect.arrayContaining(["channels unavailable: operator has no chans() method"]),
+    );
     expect(data.warnings).toEqual(
       expect.arrayContaining(["channels unavailable: operator has no chans() method"]),
     );
   });
 
-  it("returns a tool error when no sample can be collected", async () => {
-    const exec = vi.fn(async () => {
-      throw new Error("bridge unavailable");
+  it("returns a stale bridge error when the typed channels route is absent", async () => {
+    const client = makeClient();
+    client.getNodeRuntime.mockResolvedValue({
+      path: "/project1/audio1",
+      type: "audiodeviceinCHOP",
+      family: "CHOP",
+      errors: [],
+      warnings: [],
+    });
+    client.readParameterModes.mockResolvedValue({
+      path: "/project1/audio1",
+      type: "audiodeviceinCHOP",
+      name: "audio1",
+      parameters: [],
+      warnings: [],
+    });
+    client.getNodeChannels.mockRejectedValue(
+      new TdApiError("endpoint not supported (older bridge)", { status: 404 }),
+    );
+
+    const result = await watchNodeImpl(fakeCtx(client), {
+      path: "/project1/audio1",
+      samples: 1,
+      interval_ms: 16,
     });
 
-    const result = await watchNodeImpl(fakeCtx(exec), {
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain("GET /api/nodes/{path}/channels");
+    expect(textOf(result)).toContain("upgrade or reload");
+  });
+
+  it("returns a tool error when no sample can be collected", async () => {
+    const client = makeClient();
+    client.getNodeRuntime.mockRejectedValue(new Error("bridge unavailable"));
+    client.readParameterModes.mockResolvedValue({
+      path: "/project1/noise1",
+      type: "noiseTOP",
+      name: "noise1",
+      parameters: [],
+      warnings: [],
+    });
+    client.getNodeChannels.mockResolvedValue({
+      path: "/project1/noise1",
+      type: "noiseTOP",
+      channels: {},
+      warnings: [],
+    });
+
+    const result = await watchNodeImpl(fakeCtx(client), {
       path: "/project1/noise1",
       samples: 2,
       interval_ms: 16,
     });
 
     expect(result.isError).toBe(true);
-    expect(result.content[0]).toMatchObject({
-      type: "text",
-      text: expect.stringContaining("No samples collected"),
-    });
+    expect(textOf(result)).toContain("bridge unavailable");
   });
 });
 
@@ -190,7 +276,7 @@ describe("registerWatchNode", () => {
   it("registers watch_node as a read-only tool", () => {
     const registerTool = vi.fn();
     const server = { registerTool };
-    const ctx = fakeCtx(vi.fn());
+    const ctx = fakeCtx(makeClient());
 
     registerWatchNode(server as never, ctx);
 

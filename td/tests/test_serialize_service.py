@@ -21,11 +21,13 @@ from mcp.services import serialize_service  # noqa: E402
 
 
 class FakePar:
-    def __init__(self, name, value=None, mode="ParMode.CONSTANT", expr=""):
+    def __init__(self, name, value=None, mode="ParMode.CONSTANT", expr="", is_default=False, read_only=False):
         self.name = name
         self._value = value
         self.mode = mode
         self.expr = expr
+        self.isDefault = is_default
+        self.readOnly = read_only
 
     def eval(self):
         return self._value
@@ -83,6 +85,8 @@ class SerializeNetworkServiceTests(unittest.TestCase):
             [
                 FakePar("period", 1, "ParMode.CONSTANT"),
                 FakePar("tx", 0.5, "ParMode.EXPRESSION", "absTime.frame * 0.01"),
+                FakePar("defaulted", 10, "ParMode.CONSTANT", is_default=True),
+                FakePar("readonly", 20, "ParMode.CONSTANT", read_only=True),
             ],
             x=0,
             y=0,
@@ -101,6 +105,8 @@ class SerializeNetworkServiceTests(unittest.TestCase):
         self.assertEqual(report["nodes"][0]["type"], "noiseTOP")
         self.assertEqual(report["nodes"][0]["params"]["tx"]["mode"], "EXPRESSION")
         self.assertEqual(report["nodes"][0]["params"]["tx"]["expr"], "absTime.frame * 0.01")
+        self.assertNotIn("defaulted", report["nodes"][0]["params"])
+        self.assertNotIn("readonly", report["nodes"][0]["params"])
         self.assertEqual(report["nodes"][0]["flags"]["display"], True)
         self.assertEqual(report["nodes"][0]["comment"], "source")
         self.assertEqual(report["nodes"][0]["color"], [0.1, 0.2, 0.3])
@@ -109,6 +115,21 @@ class SerializeNetworkServiceTests(unittest.TestCase):
             [{"from": "noise1", "out_index": 0, "in_index": 0}],
         )
         self.assertEqual(report["warnings"], [])
+
+    def test_can_include_default_parameters(self):
+        node = FakeNode(
+            "noise1",
+            "noiseTOP",
+            [FakePar("period", 1, "ParMode.CONSTANT", is_default=True)],
+        )
+        root = FakeRoot([node])
+
+        with mock.patch.object(serialize_service.td, "op", lambda path: root):
+            report = serialize_service.serialize_network(
+                "/project1", max_nodes=200, include_defaults=True
+            )
+
+        self.assertEqual(report["nodes"][0]["params"]["period"]["value"], 1)
 
     def test_reports_cross_root_wires_without_serializing_them(self):
         external = FakeNode("external", "noiseTOP")

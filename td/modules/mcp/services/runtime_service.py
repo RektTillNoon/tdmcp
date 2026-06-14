@@ -187,3 +187,47 @@ def get_node_runtime(path, include_info_chop=False):
     if not report["extra"]:
         del report["extra"]
     return report
+
+
+def get_node_channels(path, keys=None, max_channels=512):
+    """Return numeric CHOP channel values for one operator.
+
+    Non-CHOP operators fail forward with an empty channel map and a warning so
+    callers can use this endpoint in generic watch/diagnostic loops.
+    """
+    report = {"path": path, "type": "", "channels": {}, "warnings": []}
+    try:
+        node = td.op(path)
+    except Exception as exc:  # noqa: BLE001
+        report["fatal"] = "Operator lookup failed: %s" % exc
+        return report
+    if node is None:
+        report["fatal"] = "Operator not found: %s" % path
+        return report
+
+    _read_basic(node, report)
+    allowed = set(str(key) for key in (keys or []) if str(key))
+    limit = max(1, int(max_channels or 512))
+    try:
+        chans = list(node.chans())
+    except Exception as exc:  # noqa: BLE001
+        report["warnings"].append("channels unavailable: %s" % exc)
+        return report
+
+    for chan in chans:
+        if len(report["channels"]) >= limit:
+            report["warnings"].append("Channel read capped at %s channels." % limit)
+            break
+        try:
+            name = str(chan.name)
+            if allowed and name not in allowed:
+                continue
+            value = chan.eval()
+            if value is None:
+                continue
+            number = float(value)
+            if math.isfinite(number):
+                report["channels"][name] = number
+        except Exception as exc:  # noqa: BLE001
+            report["warnings"].append("channel unavailable: %s" % exc)
+    return report

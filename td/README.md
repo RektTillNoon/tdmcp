@@ -111,7 +111,9 @@ td/
 │   │       ├── api_service.py               # node CRUD, exec, method, info
 │   │       ├── preview_service.py           # TOP → base64 PNG
 │   │       ├── batch_service.py             # create/update/delete/connect
-│   │       └── analysis_service.py          # errors/topology/performance
+│   │       ├── analysis_service.py          # errors/topology/performance
+│   │       ├── readme_service.py            # project/COMP README inventory
+│   │       └── tox_service.py               # COMP .tox export
 │   └── utils/version.py
 └── templates/webserver_callbacks.py        # Web Server DAT callbacks
 ```
@@ -150,7 +152,7 @@ Verify from a terminal:
 
 ```bash
 curl http://127.0.0.1:9980/api/info
-# {"ok":true,"data":{"python_version":"3.11.x","td_version":"...","bridge_version":"0.3.0"}}
+# {"ok":true,"data":{"python_version":"3.11.x","td_version":"...","bridge_version":"0.6.18"}}
 ```
 
 Then run the live smoke test from the repo root:
@@ -201,18 +203,32 @@ it is safe to leave the Execute DAT in place permanently.
 | GET | `/api/nodes/{path}` | node detail (path is percent-encoded) |
 | PATCH | `/api/nodes/{path}` | update `{parameters}` |
 | DELETE | `/api/nodes/{path}` | delete node |
+| POST | `/api/nodes/{path}/duplicate` | copy a node/COMP `{name?,parent_path?}` |
+| POST | `/api/nodes/{path}/swap` | replace an operator type in place `{new_type,preserve_parameters?}` |
 | POST | `/api/exec` | run Python `{script,return_output?}` |
 | POST | `/api/nodes/{path}/method` | call `{method,args?,kwargs?}` |
 | GET | `/api/nodes/{path}/errors` | node errors |
 | GET | `/api/nodes/{path}/runtime` | per-operator runtime telemetry (`include_info_chop?=true`) |
+| GET | `/api/nodes/{path}/channels` | numeric CHOP channel values (`keys?`) |
+| POST | `/api/preset_morph` | build/store/recall/blend/list/delete preset-morph slots `{action,parent_path?,name?,target_path?,slot?,weights?}` |
+| GET | `/api/nodes/{path}/morph_pack` | read preset-morph slots/provenance from a container |
+| POST | `/api/nodes/{path}/morph_pack` | write/build preset-morph slots `{looks,merge?,target_path?,build_if_missing?}` |
 | GET | `/api/preview/{path}` | TOP as base64 PNG |
 | POST | `/api/batch` | `{operations:[…]}` (create/update/delete/connect) |
 | GET | `/api/network/{path}/errors` | recursive errors |
 | GET | `/api/network/{path}/topology` | nodes + connections |
 | GET | `/api/network/{path}/performance` | cook times |
+| POST | `/api/network/{path}/rebuild` | rebuild child operators from a serialize spec `{spec,clear_existing?}` |
+| POST | `/api/network/{path}/repair` | bounded cook-error repair plan/apply loop `{max_steps?,dry_run?}` |
+| GET | `/api/projects/{path}/analysis` | project cleanup analysis (`recursive?=true|false`) |
+| GET | `/api/projects/{path}/readme` | project/COMP README inventory report |
+| POST | `/api/projects/{path}/tox` | save a COMP as a `.tox` package `{tox_path,create_folders?}` |
 | POST | `/api/inspect_component` | inspect COMP storage/extensions `{path,include_storage?,include_extensions?}` |
 | POST | `/api/storage` | list/get/set/delete COMP storage `{path,action,key?,value?}` |
-| POST | `/api/serialize` | serialize a COMP's immediate children `{path,max_nodes?}` |
+| POST | `/api/serialize` | serialize a COMP's immediate children `{path,max_nodes?,include_defaults?}` |
+| POST | `/api/text_dat_binding` | create, place, and bind a Text DAT to a file `{parent_path,name?,file,sync?}` |
+| GET | `/api/system` | GPU, monitor, native/advisory perform-mode, and project tempo snapshot (`include?=gpu,monitors,performMode,tempo`) |
+| POST | `/api/perform` | set perform mode `{enabled}` |
 
 All responses use the envelope `{ "ok": true, "data": … }` or
 `{ "ok": false, "error": { "message": … } }`.

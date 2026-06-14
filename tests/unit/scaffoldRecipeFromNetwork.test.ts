@@ -51,48 +51,90 @@ function withVault(fn: (vault: Vault) => Promise<void>): Promise<void> {
   );
 }
 
-function mockCapture(report: Record<string, unknown>): void {
+function mockSerialize(reports: Record<string, Record<string, unknown>>): void {
   server.use(
-    http.post(`${TD_BASE}/api/exec`, () =>
-      HttpResponse.json({ ok: true, data: { result: null, stdout: JSON.stringify(report) } }),
-    ),
+    http.post(`${TD_BASE}/api/serialize`, async ({ request }) => {
+      const body = (await request.json()) as { path: string };
+      const report = reports[body.path];
+      if (!report) {
+        return HttpResponse.json({ ok: true, data: { root: body.path, nodes: [], warnings: [] } });
+      }
+      return HttpResponse.json({ ok: true, data: report });
+    }),
   );
 }
 
-// Fixture: noiseTOP → levelTOP → outTOP, a mathCHOP whose `chop` references sibling
-// `lfo1` (converter promotion), and a geometryCOMP `geo1` with a `sphereSOP` rendered.
-const FIXTURE = {
-  comp: "/project1",
+const ROOT_SERIALIZED = {
+  root: "/project1",
   nodes: [
-    { name: "noise1", type: "noiseTOP", parameters: { period: 4 } },
-    { name: "level1", type: "levelTOP", parameters: { brightness1: 1.2 } },
-    { name: "out1", type: "outTOP", parameters: {} },
-    { name: "lfo1", type: "lfoCHOP", parameters: { frequency: 2 } },
-    // The capture script's converter-promotion path strips `chop` and emits a
-    // synthesized connection lfo1 → math1; we hand that pre-stripped shape here.
-    { name: "math1", type: "mathCHOP", parameters: { gain: 2 } },
-    { name: "geo1", type: "geometryCOMP", parameters: {} },
+    {
+      name: "noise1",
+      type: "noiseTOP",
+      params: { period: { value: 4, mode: "CONSTANT" } },
+      inputs: [],
+    },
+    {
+      name: "level1",
+      type: "levelTOP",
+      params: { brightness1: { value: 1.2, mode: "CONSTANT" } },
+      inputs: [{ from: "noise1", out_index: 0, in_index: 0 }],
+    },
+    {
+      name: "out1",
+      type: "outTOP",
+      params: {},
+      inputs: [{ from: "level1", out_index: 0, in_index: 0 }],
+    },
+    {
+      name: "lfo1",
+      type: "lfoCHOP",
+      params: { frequency: { value: 2, mode: "CONSTANT" } },
+      inputs: [],
+    },
+    {
+      name: "chopto1",
+      type: "choptoTOP",
+      params: {
+        chop: { value: "lfo1", mode: "CONSTANT" },
+      },
+      inputs: [],
+    },
+    { name: "geo1", type: "geometryCOMP", params: {}, inputs: [] },
+  ],
+  warnings: [],
+};
+
+const GEO_SERIALIZED = {
+  root: "/project1/geo1",
+  nodes: [
     {
       name: "sphere1",
       type: "sphereSOP",
-      parameters: { rad: 0.5 },
-      parent: "geo1",
-      render: true,
+      params: { rad: { value: 0.5, mode: "CONSTANT" } },
+      inputs: [],
+      flags: { render: true },
     },
   ],
-  connections: [
-    { from: "noise1", to: "level1", from_output: 0, to_input: 0 },
-    { from: "level1", to: "out1", from_output: 0, to_input: 0 },
-    { from: "lfo1", to: "math1", from_output: 0, to_input: 0 },
-  ],
-  python_code: {},
-  cross_refs: [],
   warnings: [],
+};
+
+// Fixture: noiseTOP -> levelTOP -> outTOP, a choptoTOP whose `chop` references sibling
+// `lfo1` by parameter (converter promotion), and a geometryCOMP with a rendered sphereSOP.
+const FIXTURE_SERIALIZED = {
+  "/project1": ROOT_SERIALIZED,
+  "/project1/geo1": GEO_SERIALIZED,
 };
 
 describe("scaffoldRecipeFromNetworkImpl", () => {
   it("captures the network and returns a RecipeSchema-valid recipe", async () => {
-    mockCapture(FIXTURE);
+    let execHits = 0;
+    mockSerialize(FIXTURE_SERIALIZED);
+    server.use(
+      http.post(`${TD_BASE}/api/exec`, () => {
+        execHits += 1;
+        return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
+      }),
+    );
     const result = await scaffoldRecipeFromNetworkImpl(makeCtx(), {
       id: "myrec",
       root_path: "/project1",
@@ -106,6 +148,7 @@ describe("scaffoldRecipeFromNetworkImpl", () => {
       overwrite: false,
     });
     expect(result.isError).toBeFalsy();
+    expect(execHits).toBe(0);
     const data = jsonOf<{ recipe: unknown; nodes: number; connections: number; path: null }>(
       result,
     );
@@ -120,9 +163,9 @@ describe("scaffoldRecipeFromNetworkImpl", () => {
       expect(types).toEqual(
         [
           "geometryCOMP",
+          "choptoTOP",
           "levelTOP",
           "lfoCHOP",
-          "mathCHOP",
           "noiseTOP",
           "outTOP",
           "sphereSOP",
@@ -132,15 +175,18 @@ describe("scaffoldRecipeFromNetworkImpl", () => {
       expect(sphere?.parent).toBe("geo1");
       expect(sphere?.render).toBe(true);
       // Converter-promotion connection survived.
-      expect(reparsed.data.connections.some((c) => c.from === "lfo1" && c.to === "math1")).toBe(
+      expect(reparsed.data.connections.some((c) => c.from === "lfo1" && c.to === "chopto1")).toBe(
         true,
+      );
+      expect(reparsed.data.nodes.find((n) => n.name === "chopto1")?.parameters).not.toHaveProperty(
+        "chop",
       );
     }
   });
 
   it("writes pretty JSON to the vault when write_path is set", async () => {
     await withVault(async (vault) => {
-      mockCapture(FIXTURE);
+      mockSerialize(FIXTURE_SERIALIZED);
       const result = await scaffoldRecipeFromNetworkImpl(makeCtx(vault), {
         id: "myrec",
         root_path: "/project1",
@@ -166,7 +212,7 @@ describe("scaffoldRecipeFromNetworkImpl", () => {
   it("refuses to overwrite an existing JSON file unless overwrite is true", async () => {
     await withVault(async (vault) => {
       vault.write("Recipes/myrec.json", "{}");
-      mockCapture(FIXTURE);
+      mockSerialize(FIXTURE_SERIALIZED);
       const result = await scaffoldRecipeFromNetworkImpl(makeCtx(vault), {
         id: "myrec",
         root_path: "/project1",
@@ -200,7 +246,7 @@ describe("scaffoldRecipeFromNetworkImpl", () => {
   });
 
   it("works without a vault when write_path is null (returns the JSON inline)", async () => {
-    mockCapture(FIXTURE);
+    mockSerialize(FIXTURE_SERIALIZED);
     const result = await scaffoldRecipeFromNetworkImpl(makeCtx(), {
       id: "myrec",
       root_path: "/project1",
@@ -216,14 +262,13 @@ describe("scaffoldRecipeFromNetworkImpl", () => {
   });
 
   it("surfaces a capture fatal as an error", async () => {
-    mockCapture({
-      comp: "/nope",
-      nodes: [],
-      connections: [],
-      python_code: {},
-      cross_refs: [],
-      warnings: [],
-      fatal: "Operator not found: /nope",
+    mockSerialize({
+      "/nope": {
+        root: "/nope",
+        nodes: [],
+        warnings: [],
+        fatal: "Root not found: /nope",
+      },
     });
     const result = await scaffoldRecipeFromNetworkImpl(makeCtx(), {
       id: "rec",
@@ -241,14 +286,7 @@ describe("scaffoldRecipeFromNetworkImpl", () => {
   });
 
   it("errors when the captured network has no operators", async () => {
-    mockCapture({
-      comp: "/project1",
-      nodes: [],
-      connections: [],
-      python_code: {},
-      cross_refs: [],
-      warnings: [],
-    });
+    mockSerialize({ "/project1": { root: "/project1", nodes: [], warnings: [] } });
     const result = await scaffoldRecipeFromNetworkImpl(makeCtx(), {
       id: "empty",
       root_path: "/project1",
@@ -282,32 +320,32 @@ describe("scaffoldRecipeFromNetworkImpl", () => {
         });
       }),
     );
-    // First scaffold from a fixture report (override only /api/exec for this call).
-    server.use(
-      http.post(`${TD_BASE}/api/exec`, () =>
-        HttpResponse.json({
-          ok: true,
-          data: {
-            result: null,
-            stdout: JSON.stringify({
-              comp: "/project1",
-              nodes: [
-                { name: "noise1", type: "noiseTOP", parameters: { period: 4 } },
-                { name: "level1", type: "levelTOP", parameters: { brightness1: 1.2 } },
-                { name: "out1", type: "outTOP", parameters: {} },
-              ],
-              connections: [
-                { from: "noise1", to: "level1", from_output: 0, to_input: 0 },
-                { from: "level1", to: "out1", from_output: 0, to_input: 0 },
-              ],
-              python_code: {},
-              cross_refs: [],
-              warnings: [],
-            }),
+    mockSerialize({
+      "/project1": {
+        root: "/project1",
+        nodes: [
+          {
+            name: "noise1",
+            type: "noiseTOP",
+            params: { period: { value: 4, mode: "CONSTANT" } },
+            inputs: [],
           },
-        }),
-      ),
-    );
+          {
+            name: "level1",
+            type: "levelTOP",
+            params: { brightness1: { value: 1.2, mode: "CONSTANT" } },
+            inputs: [{ from: "noise1", out_index: 0, in_index: 0 }],
+          },
+          {
+            name: "out1",
+            type: "outTOP",
+            params: {},
+            inputs: [{ from: "level1", out_index: 0, in_index: 0 }],
+          },
+        ],
+        warnings: [],
+      },
+    });
     const ctx = makeCtx();
     const scaffolded = await scaffoldRecipeFromNetworkImpl(ctx, {
       id: "round_trip",
@@ -326,8 +364,8 @@ describe("scaffoldRecipeFromNetworkImpl", () => {
     expect(parsed.success).toBe(true);
     if (!parsed.success) return;
 
-    // Now reset /api/exec to the default mock (returns empty stdout, used by
-    // builder.python() for nested setters) so buildFromRecipe can run.
+    // Now reset handlers; the default /api/exec mock is used only by
+    // buildFromRecipe's unrelated builder.python() hooks.
     server.resetHandlers();
     server.use(
       http.post(`${TD_BASE}/api/nodes`, async ({ request }) => {

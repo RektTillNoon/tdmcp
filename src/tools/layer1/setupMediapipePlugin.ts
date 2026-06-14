@@ -156,12 +156,9 @@ report["video_source"] = {"par": vs_par or "unknown", "value": vs_label}
 
 # Keep the timeline playing (engine's embedded browser only runs while playing)
 try:
-    project.time.play = True
+    op("/").time.play = True
 except Exception:
-    try:
-        op("/").time.play = True
-    except Exception:
-        pass
+    pass
 
 # Discover output operators (search engine's immediate children + 1 level down)
 def find_op(name):
