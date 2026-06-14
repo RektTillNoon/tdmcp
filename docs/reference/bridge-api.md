@@ -26,6 +26,16 @@ There are two reusable TouchDesigner objects in this flow:
 | Runtime bridge | `/project1/tdmcp_bridge` | The actual Web Server DAT bridge that exposes `/api/info` and the REST API. |
 | Palette package | `tdmcp/tdmcp_bridge_package.tox` | A draggable Palette component with **Install**, **Reinstall**, **Uninstall**, and **Status** controls for the runtime bridge. |
 
+For CLI users, the shortest first-run path is:
+
+```bash
+tdmcp init --yes --open-td
+```
+
+That stages the bridge, opens TouchDesigner when it can, attempts a bounded
+macOS Textport auto-start, and verifies `/api/info`. If OS automation is blocked,
+it prints the manual Textport command to run.
+
 For repeat use across projects, stage the modules and export the Palette package:
 
 ```bash

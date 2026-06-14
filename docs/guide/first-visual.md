@@ -4,8 +4,9 @@ description: "Make your first visual with tdmcp, the TouchDesigner MCP server â€
 
 # Your first visual
 
-You've [installed tdmcp](/guide/install) and seen `bridge running` in
-TouchDesigner's Textport. Now let's make something.
+You've [installed tdmcp](/guide/install) and confirmed the bridge is reachable
+with `curl http://127.0.0.1:9980/api/info` or the setup doctor. Now let's make
+something.
 
 ## 1. Ask for it
 

@@ -11,8 +11,9 @@ Most problems are one of a handful of things. Find what you're seeing below.
 The AI can't find the bridge. Check, in order:
 
 1. **Is TouchDesigner open?** It needs to be running.
-2. **Did you turn on the bridge?** In TouchDesigner's Textport you should have seen
-   `[tdmcp] bridge running on port 9980`. If not, redo
+2. **Did you turn on the bridge?** If you installed from the CLI, run
+   `tdmcp init --yes --open-td` or `tdmcp-agent doctor --fix`. If automation is
+   blocked, redo the manual fallback in
    [step 3 of the install](/guide/install#turn-on-the-bridge).
 3. **Quick test:** open a terminal and run
    `curl http://127.0.0.1:9980/api/info` — it should return some JSON. If it does,
@@ -66,6 +67,15 @@ internet (GitHub).
 - **Download link 404s?** A release may not be published yet — ask whoever shared
   tdmcp for the `tdmcp.mcpb` file directly and
   [install from the file](/guide/install#install-from-file).
+
+## CLI auto-start says automation was blocked
+
+The bridge must run inside TouchDesigner's own Python process. The CLI can stage
+files and, on macOS, try bounded Textport automation, but macOS Accessibility
+permissions or another OS policy may block that final in-app command. When that
+happens, use the manual Textport fallback printed by `tdmcp init --yes --open-td`
+or rerun the quick runtime bridge from
+[the install guide](/guide/install#quick-runtime-bridge).
 
 ## "Port 9980 is already taken"
 

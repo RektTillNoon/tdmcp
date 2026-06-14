@@ -102,6 +102,24 @@ describe("doctor --fix: bridge_token repair", () => {
     expect(r.report.repairs?.find((rep) => rep.id === "bridge_token")).toBeUndefined();
   });
 
+  it("--fix can skip token repair for init --no-token while keeping other repairs", async () => {
+    server.use(llmModels("qwen2.5:3b"));
+    const written: string[] = [];
+    const r = await runDoctor({
+      config: makeConfig({ bridgeToken: undefined }),
+      makeCtx,
+      fix: true,
+      skipTokenRepair: true,
+      envFileWrite: (_, token) => {
+        written.push(token);
+      },
+    });
+
+    expect(written).toHaveLength(0);
+    expect(r.report.repairs?.find((rep) => rep.id === "bridge_token")).toBeUndefined();
+    expect(r.report.checks.find((check) => check.id === "bridge_token")?.status).toBe("warn");
+  });
+
   it("--fix reports a failed token write and preserves fix suggestion", async () => {
     server.use(llmModels("qwen2.5:3b"));
     const r = await runDoctor({

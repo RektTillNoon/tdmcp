@@ -17,7 +17,8 @@ it installs everything for you:
 ```text
 Install and connect tdmcp for me using the official install guide:
 https://pantani.github.io/tdmcp/guide/install
-Do every step yourself; only stop when you need me to run the TouchDesigner Textport step.
+Do every step yourself. Use the CLI auto-start path first, and only stop for the
+manual TouchDesigner Textport fallback if OS automation is blocked.
 ```
 :::
 
@@ -48,8 +49,36 @@ A release may not be published yet. Ask whoever shared tdmcp with you for the
 
 This is what lets Claude actually drive TouchDesigner. If you are using the
 no-terminal Claude Desktop path, use the quick one-paste runtime bridge. If you
-work from the CLI and open lots of projects, you can also install a draggable
-Palette package.
+work from the CLI, start with the automated path below; it falls back to the same
+one-paste command if your OS blocks app automation.
+
+### CLI auto-start path
+
+From a source checkout or a global install, run:
+
+```bash
+tdmcp init --yes --open-td
+```
+
+Working from a clone before global install? Use:
+
+```bash
+node dist/index.js init --yes --open-td
+```
+
+This stages the bridge modules, writes/merges your MCP client config, opens
+TouchDesigner when it can find it, and runs `tdmcp-agent doctor --fix` style
+repairs. On macOS, that repair attempts a bounded Textport auto-install. If
+Accessibility permission or the OS blocks it, the command prints the exact manual
+Textport fallback.
+
+Verify:
+
+```bash
+curl http://127.0.0.1:9980/api/info
+```
+
+If it returns JSON, the bridge is live.
 
 ### Quick runtime bridge
 
@@ -141,15 +170,18 @@ Or wire it by hand:
 git clone https://github.com/Pantani/tdmcp.git
 cd tdmcp
 npm run setup   # installs, builds, and prints the exact line to connect your client
+node dist/index.js init --yes --open-td
 ```
 
 ::: tip One command end-to-end — `tdmcp init`
-After the build, **`tdmcp init --yes`** runs the whole onboarding in one shot:
-it stages the TD bridge, deep-merges a client config for Claude / Cursor /
-Codex (auto-detected), seeds a default profile, and (optionally) generates a
-`TDMCP_BRIDGE_TOKEN`. Add `--dry-run` to see the plan first, or `--json` for a
-machine-readable envelope. The per-client manual steps below still work for
-advanced setups. See [CLI · Onboarding](/reference/cli#onboarding).
+After the build, **`tdmcp init --yes --open-td`** runs the onboarding in one
+shot: it stages the TD bridge, deep-merges a client config for Claude / Cursor /
+Codex (auto-detected), seeds a default profile, launches TouchDesigner when
+found, attempts the bridge start, and (optionally) generates a
+`TDMCP_BRIDGE_TOKEN`. Add `--dry-run` to see the plan first, `--json` for a
+machine-readable envelope, or `--no-open-td` when you only want config writes.
+The per-client manual steps below still work for advanced setups. See
+[CLI · Onboarding](/reference/cli#onboarding).
 :::
 
 `npm run setup` prints a ready-to-paste command with your real paths filled in.
@@ -175,8 +207,8 @@ The manual equivalents (`<project-path>` is the cloned folder — run `pwd` insi
   }
   ```
 
-Restart your client so it loads the server, then turn on the bridge —
-[step 3 above](#turn-on-the-bridge). It's the same one line for every client.
+Restart your client so it loads the server, then turn on the bridge with
+[step 3 above](#turn-on-the-bridge).
 
 ## Trouble?
 

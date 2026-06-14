@@ -303,7 +303,7 @@ describe("runInit", () => {
       "tok-deadbeef",
     );
     expect(deps.runConfigInit).toHaveBeenCalled();
-    expect(deps.runDoctor).toHaveBeenCalled();
+    expect(deps.runDoctor).toHaveBeenCalledWith({ fix: true, skipTokenRepair: false });
     expect(result.flags.tokenSet).toBe(true);
     expect(result.flags.token).toBe("***");
   });
@@ -451,10 +451,30 @@ describe("runInit", () => {
   });
 
   it("doctor failure marks doctor step failed without throwing", async () => {
-    const { deps } = makeDeps({ doctorOk: false });
+    const { deps, stdout } = makeDeps({ doctorOk: false });
     const r: InitResult = await runInit(["--yes", "--json"], deps);
     expect(r.steps.find((s) => s.id === "doctor")?.status).toBe("failed");
     expect(r.ok).toBe(false);
+    expect(deps.runDoctor).toHaveBeenCalledWith({ fix: true, skipTokenRepair: false });
+    expect(stdout.join("")).toContain('"textportCommand"');
+  });
+
+  it("--no-token prevents doctor repair mode from generating a token", async () => {
+    const { deps } = makeDeps();
+    const r = await runInit(["--yes", "--json", "--no-token"], deps);
+
+    expect(r.ok).toBe(true);
+    expect(r.flags.tokenSet).toBe(false);
+    expect(deps.runDoctor).toHaveBeenCalledWith({ fix: true, skipTokenRepair: true });
+  });
+
+  it("non-json summary includes the manual bridge fallback when setup cannot verify", async () => {
+    const { deps, stdout } = makeDeps({ doctorOk: false });
+    const r = await runInit(["--yes"], deps);
+
+    expect(r.ok).toBe(false);
+    expect(stdout.join("")).toContain("Bridge fallback");
+    expect(stdout.join("")).toContain("from mcp import install; install.run()");
   });
 
   it("threads --token-stdin to bridge install, config init, and client writer", async () => {

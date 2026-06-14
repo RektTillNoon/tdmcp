@@ -2,9 +2,8 @@
 //
 //   npm run setup      (or ./setup.sh)
 //
-// Verifies Node, installs deps, builds, then prints the exact lines to connect
-// your AI client and switch the TouchDesigner bridge on — with this folder's
-// real absolute path already filled in. Pure Node builtins, no dependencies.
+// Verifies Node, installs deps, builds, then prints the exact command for the
+// idempotent onboarding wizard. Pure Node builtins, no dependencies.
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -59,31 +58,23 @@ const line = "─".repeat(64);
 say(`\n${line}`);
 say("✓ tdmcp is built and ready.");
 say(line);
-say("\nSTEP A — Connect your AI assistant (pick one):\n");
-say("  Claude Code:");
-say(`    claude mcp add tdmcp -- node ${distEntry}\n`);
-say("  Claude Desktop — add to claude_desktop_config.json:");
-say("    {");
-say('      "mcpServers": {');
-say('        "tdmcp": {');
-say('          "command": "node",');
-say(`          "args": [${JSON.stringify(distEntry)}]`);
-say("        }");
-say("      }");
-say("    }\n");
-say("  Claude Desktop one-click instead? Build the extension: npm run build:mcpb");
-say("    then drag tdmcp.mcpb into Claude Desktop → Settings → Extensions.\n");
-say("STEP B — Switch the bridge on inside TouchDesigner:\n");
-say('  1. Preferences → "Python 64-bit Module Path", add:');
-say(`       ${bridgeModules}`);
-say("  2. Textport (Dialogs → Textport and DATs), run:");
-say("       from mcp import install; install.run()\n");
-say("  Don't want to touch Preferences? Run this instead and follow the output:");
-say(`       node ${distEntry} install-bridge\n`);
-say("STEP C — (optional) Local copilot for the simple stuff:\n");
+say("\nNEXT — run the onboarding wizard:\n");
+say(`    node ${distEntry} init --yes --open-td\n`);
+say("  It stages the bridge, writes/merges Claude/Cursor/Codex MCP config,");
+say("  opens TouchDesigner when found, and attempts bounded macOS Textport");
+say("  auto-start. If OS automation is blocked, it prints the exact manual");
+say("  Textport fallback.\n");
+say("  Config-only/headless setup:");
+say(`    node ${distEntry} init --yes --no-open-td\n`);
+say("  Manual bridge fallback:");
+say("    TouchDesigner Textport →");
+say(
+  `    import sys; sys.path.insert(0, ${JSON.stringify(bridgeModules)}); from mcp import install; install.run()\n`,
+);
+say("OPTIONAL — local copilot for the simple stuff:\n");
 say("  Talk to a local LLM in your browser instead of a paid API — same bridge,");
 say("  good for inspecting and tweaking single operators. For full systems, use");
-say("  Claude/Codex from STEP A.\n");
+say("  Claude, Codex, or Cursor with the MCP config written by init.\n");
 say("    1. Install Ollama from https://ollama.com");
 say("    2. ollama pull qwen2.5:3b");
 say(`    3. node ${distEntry} chat        (opens http://127.0.0.1:4141)\n`);

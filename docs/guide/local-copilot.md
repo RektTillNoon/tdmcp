@@ -108,8 +108,15 @@ Full list (including `TDMCP_LLM_API_KEY` and the chat port) is in
 ## Turn on the bridge {#turn-on-the-bridge}
 
 Like every client, the copilot needs the small bridge running *inside*
-TouchDesigner. Open the **Textport** (**Dialogs → Textport and DATs**), paste this
-one line, and press Enter:
+TouchDesigner. If you installed from the CLI, use:
+
+```bash
+tdmcp init --yes --open-td
+```
+
+Then verify `curl http://127.0.0.1:9980/api/info`. If the CLI could not start
+the bridge because OS automation was blocked, open the **Textport**
+(**Dialogs → Textport and DATs**), paste this one line, and press Enter:
 
 ```python
 import urllib.request; exec(urllib.request.urlopen("https://github.com/Pantani/tdmcp/raw/main/td/bootstrap.py").read().decode())

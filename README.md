@@ -82,11 +82,13 @@ You set up **two sides**: your **AI** (so it gets the tdmcp tools) and
 ```text
 Install and connect tdmcp for me using the official install guide:
 https://pantani.github.io/tdmcp/guide/install
-Do every step yourself; only stop when you need me to paste one line into TouchDesigner.
+Do every step yourself. Use the CLI auto-start path first, and only stop for the
+manual TouchDesigner Textport fallback if OS automation is blocked.
 ```
 
-It clones, builds and wires everything up; the only manual step is pasting one
-line into TouchDesigner (Step 2 below).
+It clones, builds, wires your MCP client, launches TouchDesigner when possible,
+and tries the bridge start automatically on macOS. If your OS blocks app
+automation, it prints the exact one-line TouchDesigner fallback.
 
 **🟢 Claude Desktop — one-click `.mcpb` (no terminal, no Node).** Download
 **[tdmcp.mcpb](https://github.com/Pantani/tdmcp/releases/latest/download/tdmcp.mcpb)**,
@@ -100,12 +102,22 @@ then in Claude Desktop open **Settings → Extensions** and install it (drag it 
 git clone https://github.com/Pantani/tdmcp.git
 cd tdmcp
 npm run setup   # installs, builds, and prints the exact line to connect your client
+node dist/index.js init --yes --open-td
 ```
 
-### Turn on the bridge inside TouchDesigner (everyone)
+### Turn on the bridge inside TouchDesigner
 
-Open TouchDesigner, open the **Textport** (`Dialogs → Textport and DATs`), paste
-this **one line** and press Enter:
+If you used `tdmcp init --yes --open-td`, the CLI has already staged the bridge,
+opened TouchDesigner when it could find it, and tried to start the bridge through
+bounded macOS automation. Verify it:
+
+```bash
+curl http://127.0.0.1:9980/api/info
+```
+
+If that returns JSON, continue. If automation was blocked, open TouchDesigner,
+open the **Textport** (`Dialogs → Textport and DATs`), paste this **one line**
+and press Enter:
 
 ```python
 import urllib.request; exec(urllib.request.urlopen("https://github.com/Pantani/tdmcp/raw/main/td/bootstrap.py").read().decode())

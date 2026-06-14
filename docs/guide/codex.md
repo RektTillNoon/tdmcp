@@ -28,12 +28,13 @@ build. Either way Codex launches it as a stdio MCP server.
 
 ::: tip Let Codex do it for you
 Paste this into Codex and it installs and wires everything itself, stopping only
-for the one TouchDesigner line:
+if TouchDesigner automation is blocked:
 
 ```text
 Install and connect tdmcp for me using the official install guide:
 https://pantani.github.io/tdmcp/guide/install
-Do every step yourself; only stop when you need me to paste one line into TouchDesigner.
+Do every step yourself. Use the CLI auto-start path first, and only stop for the
+manual TouchDesigner Textport fallback if OS automation is blocked.
 ```
 :::
 
@@ -55,6 +56,7 @@ Clone and build, then point Codex at `dist/index.js`:
 git clone https://github.com/Pantani/tdmcp.git
 cd tdmcp
 npm run setup   # installs, builds, and prints the exact connect line
+node dist/index.js init --yes --open-td
 ```
 
 Then either run `codex mcp add tdmcp -- node <project-path>/dist/index.js`
@@ -71,16 +73,23 @@ args = ["<project-path>/dist/index.js"]
 
 ## Turn on the bridge in TouchDesigner
 
-tdmcp needs a small bridge running *inside* TouchDesigner. Open the **Textport**
-(**Dialogs → Textport and DATs**), paste this one line, and press Enter:
+tdmcp needs a small bridge running *inside* TouchDesigner. If you used
+`tdmcp init --yes --open-td`, first verify:
+
+```bash
+curl http://127.0.0.1:9980/api/info
+```
+
+If that returns JSON, continue. If the CLI could not start the bridge because OS
+automation was blocked, open the **Textport** (**Dialogs → Textport and DATs**),
+paste this one line, and press Enter:
 
 ```python
 import urllib.request; exec(urllib.request.urlopen("https://github.com/Pantani/tdmcp/raw/main/td/bootstrap.py").read().decode())
 ```
 
-You should see `[tdmcp] bridge running on port 9980`. This is the only step that
-has to happen inside TouchDesigner — see [Install](/guide/install#turn-on-the-bridge)
-for the details and how to remove it later.
+You should see `[tdmcp] bridge running on port 9980`. See
+[Install](/guide/install#turn-on-the-bridge) for details and removal steps.
 
 ## Make something
 

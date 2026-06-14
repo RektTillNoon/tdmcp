@@ -16,7 +16,7 @@ The package installs two binaries: `tdmcp` (the MCP server + utilities) and
 | `tdmcp` | Start the MCP server (default `stdio` transport). Configured via [environment variables](/reference/environment). |
 | `tdmcp serve --http --port 3939` | Start the MCP server over loopback Streamable HTTP for clients that do not use stdio. Bare `tdmcp` still defaults to stdio. |
 | `tdmcp --help` | Print top-level usage without starting the MCP server. |
-| `tdmcp init` | One-shot onboarding: stage the bridge, write a client config (Claude / Cursor / Codex), seed a profile and optional bridge token. Pipe an explicit token with `--token-stdin`; generated and reused tokens are never printed by default. See [Onboarding](#onboarding) below. |
+| `tdmcp init` | One-shot onboarding: stage the bridge, write a client config (Claude / Cursor / Codex), seed a profile and optional bridge token. Add `--open-td` to launch TouchDesigner and run the setup doctor in repair mode, which attempts macOS Textport auto-start before printing the manual fallback. Pipe an explicit token with `--token-stdin`; generated and reused tokens are never printed by default. See [Onboarding](#onboarding) below. |
 | `tdmcp ask "<prompt>"` | Non-interactive copilot turn — one prompt in, one answer out (machine-readable with `--json`). See [Onboarding](#onboarding) below. |
 | `tdmcp chat` _(alias `tdmcp llm-run`)_ | Start the local LLM copilot UI (see below). |
 | `tdmcp telegram` | Start an allowlisted Telegram Bot API long-poll bridge into the local Ollama copilot. See [Telegram copilot](#telegram-copilot) below. |
@@ -50,7 +50,7 @@ Safe to re-run — every step is idempotent and reports `ok` / `would` / `skip` 
 `fail`.
 
 ```bash
-tdmcp init --yes
+tdmcp init --yes --open-td
 ```
 
 | Flag | Purpose |
@@ -62,6 +62,8 @@ tdmcp init --yes
 | `--skip <steps>` | csv of `bridge,clients,config,token,open,doctor` to skip individual steps. |
 | `--token-stdin` | Read `TDMCP_BRIDGE_TOKEN` from stdin without exposing it in argv. Use `--no-token` to opt out of token generation. |
 | `--profile <name>` | Profile name in `tdmcp.json` (default `local`). |
+| `--open-td` | Launch TouchDesigner after staging the bridge. The final doctor step runs with safe repairs enabled, so on macOS it attempts bounded Textport auto-start and verifies `/api/info`. |
+| `--no-open-td` | Do not launch TouchDesigner; useful for headless config-only setup. |
 
 ### `tdmcp ask`
 

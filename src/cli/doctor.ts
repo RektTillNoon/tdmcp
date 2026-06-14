@@ -73,6 +73,8 @@ export interface DoctorResult {
 export interface RunDoctorOptions {
   /** When set, append a "Suggested fixes" section: a remediation command per non-passing check. */
   fix?: boolean;
+  /** Used by init --no-token / --skip token: keep bridge repair but do not generate a .env token. */
+  skipTokenRepair?: boolean;
   /** Inject a config (tests / callers that already loaded one); defaults to env. */
   config?: TdmcpConfig;
   /** Inject a context (tests); production builds one from the config. */
@@ -618,11 +620,11 @@ function suggestFix(check: DoctorCheck, config: TdmcpConfig): string | undefined
   if (check.status === "pass") return undefined;
   switch (check.id) {
     case "bridge":
-      return "Start TouchDesigner, then run `tdmcp doctor --fix` to attempt a macOS Textport auto-install; if automation is unavailable, run `tdmcp install-bridge` and paste the Textport one-liner it prints.";
+      return "Start TouchDesigner, then run `tdmcp-agent doctor --fix` to attempt a macOS Textport auto-install; if automation is unavailable, run `tdmcp install-bridge` and paste the Textport one-liner it prints.";
     case "bridge_token":
-      return "Run `tdmcp doctor --fix` to generate a token and write it to your .env file, then set the same value in TouchDesigner's environment (TDMCP_BRIDGE_TOKEN).";
+      return "Run `tdmcp-agent doctor --fix` to generate a token and write it to your .env file, then set the same value in TouchDesigner's environment (TDMCP_BRIDGE_TOKEN).";
     case "profile_dir":
-      return "Run `tdmcp doctor --fix` to scaffold the default profile directory, or create it manually.";
+      return "Run `tdmcp-agent doctor --fix` to scaffold the default profile directory, or create it manually.";
     case "llm":
       return `Start the local LLM and pull the model:  ollama serve  &&  ollama pull ${config.llmModel}`;
     case "vault":
@@ -791,11 +793,13 @@ export async function runDoctor(opts: RunDoctorOptions = {}): Promise<DoctorResu
       checks = checks.map((check) => (check.id === "vault" ? refreshedVault : check));
     }
 
-    const tokenRepairs = repairBridgeToken(
-      checks.find((c) => c.id === "bridge_token"),
-      envFilePath,
-      envFileWrite,
-    );
+    const tokenRepairs = opts.skipTokenRepair
+      ? []
+      : repairBridgeToken(
+          checks.find((c) => c.id === "bridge_token"),
+          envFilePath,
+          envFileWrite,
+        );
     allRepairs = allRepairs.concat(tokenRepairs);
 
     const bridgeRepairs = await repairBridge(

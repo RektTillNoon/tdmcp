@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -260,6 +261,30 @@ function defaultTdPath(plat: NodeJS.Platform): string | undefined {
   return undefined;
 }
 
+function defaultSpawnTd(path: string): void {
+  const child =
+    platform() === "darwin"
+      ? spawn("open", [path], { detached: true, stdio: "ignore" })
+      : spawn(path, [], { detached: true, stdio: "ignore" });
+  child.unref();
+}
+
+function defaultCopyToClipboard(text: string): Promise<boolean> {
+  if (platform() !== "darwin") return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const child = spawn("pbcopy", [], { stdio: ["pipe", "ignore", "ignore"] });
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
+    child.on("error", () => done(false));
+    child.on("close", (code) => done(code === 0));
+    child.stdin.end(text);
+  });
+}
+
 export async function detectEnvironment(
   flags: InitFlags,
   deps: Required<
@@ -353,7 +378,7 @@ function help(): string {
     "      --token-stdin     Read TDMCP_BRIDGE_TOKEN from stdin",
     "      --no-token        Skip token generation",
     "      --profile <name>  Profile name in tdmcp.json (default: local)",
-    "      --open-td         Launch TouchDesigner after install",
+    "      --open-td         Launch TouchDesigner; doctor then attempts bridge auto-start",
     "      --no-open-td      Do not launch TouchDesigner",
     "      --td-path <p>     Override TD discovery",
     "      --show-token      Do not redact token in --json output",
@@ -410,8 +435,8 @@ export async function runInit(argv: string[], depsIn: RunInitDeps = {}): Promise
           return false;
         }
       }),
-    spawnTd: depsIn.spawnTd ?? (() => undefined),
-    copyToClipboard: depsIn.copyToClipboard ?? (async () => false),
+    spawnTd: depsIn.spawnTd ?? defaultSpawnTd,
+    copyToClipboard: depsIn.copyToClipboard ?? defaultCopyToClipboard,
     runInstallBridge: depsIn.runInstallBridge ?? runInstallBridge,
     writeInstallClientConfig: depsIn.writeInstallClientConfig ?? writeInstallClientConfig,
     runConfigInit: depsIn.runConfigInit ?? runConfigInit,
@@ -616,14 +641,23 @@ export async function runInit(argv: string[], depsIn: RunInitDeps = {}): Promise
   if (flags.skip.has("doctor")) {
     steps.push({ id: "doctor", status: "skipped", detail: "skip" });
   } else if (flags.dryRun) {
-    steps.push({ id: "doctor", status: "would", detail: "would run tdmcp doctor --json" });
+    steps.push({
+      id: "doctor",
+      status: "would",
+      detail: "would run tdmcp-agent doctor --fix",
+    });
   } else {
     try {
-      const r = await deps.runDoctor({});
+      const r = await deps.runDoctor({
+        fix: true,
+        skipTokenRepair: flags.noToken || flags.skip.has("token"),
+      });
       steps.push({
         id: "doctor",
         status: r.report.ok ? "ok" : "failed",
-        detail: r.report.ok ? "all checks pass" : "some checks failed (run `tdmcp doctor`)",
+        detail: r.report.ok
+          ? "all checks pass"
+          : "some checks failed (run `tdmcp-agent doctor --fix`)",
       });
     } catch (err) {
       steps.push({ id: "doctor", status: "failed", detail: (err as Error).message });
@@ -686,6 +720,14 @@ function renderSummary(r: InitResult): string {
     lines.push(`  ${icon} ${s.id}: ${s.detail}`);
   }
   lines.push("", r.ok ? "Ready." : "Some steps failed.");
+  if (!r.ok && r.textportCommand) {
+    lines.push(
+      "",
+      "Bridge fallback:",
+      "  If TouchDesigner is open but automation was blocked, open Dialogs > Textport and DATs, paste:",
+      `  ${r.textportCommand.split("\n").join("\n  ")}`,
+    );
+  }
   return lines.join("\n");
 }
 
