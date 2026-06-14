@@ -43,8 +43,6 @@ Full guides and reference live on the **docs site → <https://pantani.github.io
 | [Recipe gallery](https://pantani.github.io/tdmcp/guide/recipes) | [Roadmap](docs/ROADMAP.md) |
 | [Troubleshooting](https://pantani.github.io/tdmcp/guide/troubleshooting) | [Deployment](docs/DEPLOYMENT.md) |
 
-🇧🇷 **Portuguese documentation:** <https://pantani.github.io/tdmcp/pt/>
-
 ## How it works
 
 Three pieces talk to each other on your computer:
@@ -149,11 +147,12 @@ always-current
 
 ## Security
 
-The bridge runs **arbitrary Python inside your TD process** and listens on port
-`9980` on all interfaces — treat it like an open door to that machine. Run it only
-on a trusted network, and for untrusted networks turn on bridge auth
-(`TDMCP_BRIDGE_TOKEN`) and/or disable the exec endpoints
-(`TDMCP_BRIDGE_ALLOW_EXEC=0`). Details:
+The bridge can run **arbitrary Python inside your TD process** when explicitly
+enabled, and it listens on port `9980` on all interfaces — treat it like a
+privileged control surface for that machine. Code-bearing bridge routes are off
+by default and require both `TDMCP_BRIDGE_ALLOW_EXEC=1` and a non-empty
+`TDMCP_BRIDGE_TOKEN` in TouchDesigner's environment. Run it only on a trusted
+network and firewall the port to localhost on shared networks. Details:
 [Security](https://pantani.github.io/tdmcp/reference/architecture#security).
 
 ## Contributing & development

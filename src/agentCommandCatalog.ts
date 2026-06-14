@@ -29,34 +29,6 @@ export const AGENT_COMMAND_CATALOG = [
     source: "tool",
   },
   {
-    command: "ai-party",
-    summary: "Dry-run one Hermes/Telegram AI party message through policy.",
-    mutates: false,
-    unsafe: false,
-    source: "cli",
-  },
-  {
-    command: "ai-party llm-setup",
-    summary: "Check/start local Ollama and print AI Party ShowIntent model setup commands.",
-    mutates: false,
-    unsafe: false,
-    source: "cli",
-  },
-  {
-    command: "ai-party telegram-once",
-    summary: "Process one Telegram long-poll batch through the AI party gateway.",
-    mutates: false,
-    unsafe: false,
-    source: "cli",
-  },
-  {
-    command: "ai-party-poc",
-    summary: "Run the AI-Controlled Party producer POC in dry-run/simulated mode.",
-    mutates: false,
-    unsafe: false,
-    source: "cli",
-  },
-  {
     command: "analyze",
     summary: "Find dead ops, broken file deps, orphan COMPs + a dependency map.",
     mutates: false,
@@ -1919,13 +1891,6 @@ export const AGENT_COMMAND_CATALOG = [
     mutates: true,
     unsafe: false,
     source: "tool",
-  },
-  {
-    command: "show-director",
-    summary: "Dry-run AI Show Director intent policy decisions.",
-    mutates: false,
-    unsafe: false,
-    source: "cli",
   },
   {
     command: "sidechain",

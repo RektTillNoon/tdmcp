@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { atomicWriteFileSync } from "../utils/atomicWrite.js";
 import { type Logger, silentLogger } from "../utils/logger.js";
+import { isPathInside } from "../utils/pathContainment.js";
 import { buildNote, type ParsedNote, parseNote } from "./frontmatter.js";
 
 /**
@@ -24,7 +25,7 @@ export class Vault {
   /** Resolves a vault-relative path, throwing if it would escape the vault root. */
   resolve(relPath: string): string {
     const full = resolve(this.root, relPath);
-    if (full !== this.root && !full.startsWith(this.root + sep)) {
+    if (!isPathInside(this.root, full)) {
       throw new Error(`Path escapes the vault: ${relPath}`);
     }
     return full;

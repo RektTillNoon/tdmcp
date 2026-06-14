@@ -117,13 +117,13 @@ All responses use the envelope `{ "ok": true, "data": … }` or
 | PUT | `/api/nodes/{path}/text` | replace a DAT's text `{text}` |
 | GET | `/api/logs` | recent bridge/cook errors from the in-bridge Error DAT (`severity?`, `max_lines?`, `scope?`) |
 
-The `/api/exec` and node-`method` endpoints can be disabled bridge-side with
-`TDMCP_BRIDGE_ALLOW_EXEC=0`, and the whole API can require a bearer token via
-`TDMCP_BRIDGE_TOKEN` — see [Security](/reference/architecture#security). The
-structured endpoints added in 0.6.0 — `/api/connect`, `/api/disconnect`,
-`/api/logs`, the `?modes=true` parameter reads, `…/params/{param}/mode` and the
-DAT `…/text` reads/writes — are **not** behind the exec gate, so they keep
-working with `TDMCP_BRIDGE_ALLOW_EXEC=0`.
+Code-bearing routes are disabled by default. `/api/exec`, node-`method`,
+parameter expression/bind writes and DAT text writes require both
+`TDMCP_BRIDGE_ALLOW_EXEC=1` and a non-empty `TDMCP_BRIDGE_TOKEN` in
+TouchDesigner's environment — see [Security](/reference/architecture#security).
+Non-code structured endpoints such as `/api/connect`, `/api/disconnect`,
+`/api/logs`, parameter-mode reads, constant parameter writes and DAT text reads
+remain available with execution disabled.
 
 ## Developing the bridge
 

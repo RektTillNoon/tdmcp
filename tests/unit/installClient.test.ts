@@ -48,6 +48,19 @@ describe("install-client CLI", () => {
     expect(installClientSnippet("codex")).toContain("[mcp_servers.tdmcp]");
   });
 
+  it("redacts tokens from printed snippets", async () => {
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+
+    await runInstallClient(["claude", "--token", "secret-token"]);
+
+    expect(stderr).not.toHaveBeenCalled();
+    expect(stdout).toHaveBeenCalledOnce();
+    const printed = String(stdout.mock.calls[0]?.[0]);
+    expect(printed).not.toContain("secret-token");
+    expect(printed).toContain("<set TDMCP_BRIDGE_TOKEN securely>");
+  });
+
   it("deep-merges the selected client config without removing existing keys", async () => {
     const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
@@ -120,6 +133,19 @@ describe("install-client CLI", () => {
         },
       },
     });
+  });
+
+  it("writes the actual token only when --write is explicit", async () => {
+    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const configPath = await tempConfigPath(join("nested", "claude-token.json"));
+
+    await runInstallClient(["claude", "--write", "--path", configPath, "--token", "secret-token"]);
+
+    expect(stderr).not.toHaveBeenCalled();
+    expect(stdout).toHaveBeenCalledWith(`Wrote ${configPath}\n`);
+    const written = await readFile(configPath, "utf8");
+    expect(written).toContain("secret-token");
   });
 
   it("merges the Codex TOML config without removing unrelated sections", async () => {

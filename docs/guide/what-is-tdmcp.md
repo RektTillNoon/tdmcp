@@ -56,7 +56,3 @@ things:
 2. [Make your first visual](/guide/first-visual).
 3. Keep a [prompt cookbook](/guide/prompt-cookbook) and the
    [recipe gallery](/guide/recipes) handy for ideas.
-
-::: tip Portuguese
-This documentation is also available in Portuguese — [start here](/pt/).
-:::

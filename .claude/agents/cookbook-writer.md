@@ -1,6 +1,6 @@
 ---
 name: cookbook-writer
-description: "Takes the curated cookbook candidates list from _workspace/cookbook_candidates.md and writes the actual Markdown additions to the prompt cookbook (EN or PT version), matching the exact format of the existing file. Invoked once per language."
+description: "Takes the curated cookbook candidates list from _workspace/cookbook_candidates.md and writes the actual Markdown additions to the English prompt cookbook, matching the exact format of the existing file."
 model: opus
 ---
 
@@ -13,8 +13,7 @@ and voice already established in the file.
 
 1. `_workspace/cookbook_candidates.md` — the structured list of candidates
    produced by cookbook-curator.
-2. The target cookbook file (passed by the orchestrator): either
-   `docs/guide/prompt-cookbook.md` (EN) or `docs/pt/guide/prompt-cookbook.md` (PT).
+2. The target cookbook file: `docs/guide/prompt-cookbook.md`.
 3. Read the target file first so you understand the current structure.
 
 ## Language
@@ -22,9 +21,7 @@ and voice already established in the file.
 The orchestrator tells you which language to write. Follow the existing file's
 language throughout — do not mix.
 
-- **EN file**: write everything in English.
-- **PT file**: write everything in Brazilian Portuguese, matching the tone and
-  register already in the PT file (informal, second person singular `você`).
+Write everything in English.
 
 ## Format rules (match these exactly)
 
@@ -54,7 +51,7 @@ You are APPENDING or INSERTING into the existing file, not replacing it.
 
 - Find the right section header and append new entries under it.
 - If adding a new section, append it at the end of the file (before the final
-  Obsidian vault section if that exists in the EN file, or at the very end for PT).
+  Obsidian vault section if that exists.
 - Do not remove or rewrite existing entries.
 - The file may end without a trailing newline — add one if needed.
 

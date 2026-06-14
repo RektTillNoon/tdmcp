@@ -142,9 +142,11 @@ export async function setParameterExpressionImpl(
 ): Promise<import("@modelcontextprotocol/sdk/types.js").CallToolResult> {
   return guardTd(
     async () => {
-      // 1) first-class per-param endpoint (survives ALLOW_EXEC=0). It flips par.mode
-      //    via type(par.mode), which also fixes the silent `ParMode` NameError the
-      //    exec path hit. Loop fail-forward — per-item failures become warnings.
+      // 1) first-class per-param endpoint. Constant values remain available with
+      //    exec disabled; expression/bind writes are code-bearing and require
+      //    bridge code-write permission. It flips par.mode via type(par.mode),
+      //    which also fixes the silent `ParMode` NameError the exec path hit.
+      //    Loop fail-forward — per-item failures become warnings.
       //    If a missing-endpoint error hits BEFORE the endpoint is proven present
       //    (older bridge / 404), abandon the loop and fall back to whole-batch exec.
       const applied: AppliedEntry[] = [];
@@ -180,7 +182,7 @@ export async function setParameterExpressionImpl(
           // A missing endpoint BEFORE the route is proven present (older bridge)
           // triggers the whole-batch exec fallback. A validation error (unknown
           // param, missing node — also a TdApiError) is fail-forward per-param,
-          // so later valid assignments still apply and ALLOW_EXEC=0 users get the
+          // so later valid assignments still apply and locked-down users get the
           // real reason instead of an exec-disabled error.
           if (!endpointProven && isMissingEndpoint(err)) {
             endpointUsable = false;

@@ -406,6 +406,28 @@ it("compute rejects a file above max_file_bytes", async () => {
   expect(stubCallCount).toBe(0);
 });
 
+it("compute rejects manifest_out outside the pack root", async () => {
+  writeFileSync(join(tmpDir, "comp.tox"), Buffer.from("tox"));
+
+  const ctx = makeCtx();
+  const res = await checksumAndVerifyPackImpl(ctx, {
+    action: "compute",
+    path: tmpDir,
+    manifest_out: join(tmpDir, "..", "outside-checksums.json"),
+    include_globs: [],
+    exclude_globs: ["**/tdmcp-checksums.json", "**/.DS_Store", "**/node_modules/**", "**/.git/**"],
+    follow_symlinks: false,
+    max_file_bytes: 2 * 1024 * 1024 * 1024,
+    strict: true,
+  });
+
+  expect(res.isError).toBe(true);
+  const text =
+    res.content[0] && "text" in res.content[0] ? (res.content[0] as { text: string }).text : "";
+  expect(text).toMatch(/manifest_out must stay inside/);
+  expect(stubCallCount).toBe(0);
+});
+
 // ── 11. inline manifest verify ────────────────────────────────────────────
 
 it("verify works with an inline manifest (no tdmcp-checksums.json on disk)", async () => {
@@ -436,6 +458,43 @@ it("verify works with an inline manifest (no tdmcp-checksums.json on disk)", asy
   expect(v.ok).toBe(true);
   expect(v.checked).toBe(1);
   expect(stubCallCount).toBe(0);
+});
+
+it("verify rejects manifest entries that traverse outside the pack root", async () => {
+  writeFileSync(join(tmpDir, "comp.tox"), Buffer.from("safe"));
+  const outside = join(tmpDir, "..", "outside-secret.txt");
+  writeFileSync(outside, Buffer.from("secret"));
+
+  try {
+    const ctx = makeCtx();
+    const res = await checksumAndVerifyPackImpl(ctx, {
+      action: "verify",
+      path: tmpDir,
+      manifest: {
+        files: [{ path: "../outside-secret.txt", sha256: sha256(Buffer.from("secret")), size: 6 }],
+        created_at: new Date().toISOString(),
+        tdmcp_version: "0.9.0",
+      },
+      include_globs: [],
+      exclude_globs: [
+        "**/tdmcp-checksums.json",
+        "**/.DS_Store",
+        "**/node_modules/**",
+        "**/.git/**",
+      ],
+      follow_symlinks: false,
+      max_file_bytes: 2 * 1024 * 1024 * 1024,
+      strict: false,
+    });
+
+    const v = res.structuredContent as { ok: boolean; checked: number; errors: string[] };
+    expect(v.ok).toBe(false);
+    expect(v.checked).toBe(0);
+    expect(v.errors.join("\n")).toMatch(/Path escapes pack root/);
+    expect(stubCallCount).toBe(0);
+  } finally {
+    rmSync(outside, { force: true });
+  }
 });
 
 // ── 12. bridge isolation ───────────────────────────────────────────────────

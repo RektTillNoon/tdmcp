@@ -192,7 +192,9 @@ export const DisconnectResultSchema = z.object({
 });
 export type TdDisconnectResult = z.infer<typeof DisconnectResultSchema>;
 
-// --- Param-mode + DAT-text endpoints (survive ALLOW_EXEC=0) ---
+// --- Parameter/DAT helpers ---
+// Reads and constant writes are bridge-safe with exec disabled. Code-bearing
+// expression/bind writes and DAT text writes require bridge code-write permission.
 export const ParamModeEntrySchema = z.object({
   name: z.string(),
   mode: z.string(),

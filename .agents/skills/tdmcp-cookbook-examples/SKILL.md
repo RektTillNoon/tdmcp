@@ -1,20 +1,19 @@
 ---
 name: tdmcp-cookbook-examples
 description: >
-  Adds new visual examples to the tdmcp prompt cookbook documentation — both the
-  English and Portuguese versions. Use when asked to: add more cookbook examples,
+  Adds new visual examples to the English tdmcp prompt cookbook documentation.
+  Use when asked to: add more cookbook examples,
   create visual examples for the docs, show more surprising things you can do,
   add entries to the prompt cookbook, expand the cookbook, or any
   request to extend the cookbook with new prompts and results. Runs a 3-phase
-  pipeline: curate candidates → write EN → write PT.
+  pipeline: curate candidates → write examples → QA.
 ---
 
 # tdmcp-cookbook-examples
 
-Adds new, visually impressive examples to `docs/guide/prompt-cookbook.md` (EN)
-and `docs/pt/guide/prompt-cookbook.md` (PT).
+Adds new, visually impressive examples to `docs/guide/prompt-cookbook.md`.
 
-**Execution mode:** sub-agents (sequential curation → parallel EN+PT writing).
+**Execution mode:** sub-agents (sequential curation → writing → QA).
 
 ## Phase 0: context check
 
@@ -29,7 +28,7 @@ Before doing anything, check:
 Spawn the `cookbook-curator` agent with this prompt:
 
 ```
-Read the task description in .Codex/agents/cookbook-curator.md and execute it.
+Read the task description in .codex/agents/cookbook-curator.toml and execute it.
 Survey src/tools/layer1/index.ts, src/tools/layer2/index.ts, recipes/*.json,
 docs/ROADMAP.md, CHANGELOG.md, and docs/guide/prompt-cookbook.md.
 Produce _workspace/cookbook_candidates.md with 15-20 new cookbook candidates.
@@ -37,41 +36,28 @@ Produce _workspace/cookbook_candidates.md with 15-20 new cookbook candidates.
 
 Wait for it to finish before continuing.
 
-## Phase 2: write (parallel)
+## Phase 2: write
 
-Once `_workspace/cookbook_candidates.md` exists, spawn two writer agents **in parallel**:
+Once `_workspace/cookbook_candidates.md` exists, spawn the writer agent:
 
-**EN writer:**
 ```
-Read .Codex/agents/cookbook-writer.md for your role and format rules.
+Read .codex/agents/cookbook-writer.toml for your role and format rules.
 Language: English.
 Target file: docs/guide/prompt-cookbook.md
 Candidates: _workspace/cookbook_candidates.md
-Add all candidates marked for EN to the target file, following the exact format.
+Add all accepted candidates to the target file, following the exact format.
 Write a summary to _workspace/cookbook_write_en.md when done.
-```
-
-**PT writer:**
-```
-Read .Codex/agents/cookbook-writer.md for your role and format rules.
-Language: Brazilian Portuguese.
-Target file: docs/pt/guide/prompt-cookbook.md
-Candidates: _workspace/cookbook_candidates.md
-Add all candidates to the target file, translating from the EN prompts in the
-candidates file. Match the existing PT file's voice and format.
-Write a summary to _workspace/cookbook_write_pt.md when done.
 ```
 
 ## Phase 3: QA
 
-After both writers finish, do a quick consistency check:
+After the writer finishes, do a quick consistency check:
 
-1. Count entries in EN file vs PT file — the number of new entries should match.
-2. Spot-check 3 random new entries: verify the tool name in the result-description
+1. Spot-check 3 random new entries: verify the tool name in the result-description
    exists in `src/tools/layer1/index.ts` or `src/tools/layer2/index.ts`.
-3. Check no media reference (`/examples/SLUG.mp4` or `.png`) points to a file that
+2. Check no media reference (`/examples/SLUG.mp4` or `.png`) points to a file that
    already exists in `docs/public/examples/` under a conflicting name.
-4. Verify both files still start with valid YAML frontmatter.
+3. Verify the file still starts with valid YAML frontmatter.
 
 If any check fails, note it in `_workspace/cookbook_qa.md` with what needs fixing.
 Do not auto-fix — report to the user.

@@ -117,27 +117,24 @@ TD with no documented `env` field, point its `command` at the
 
 ## Security
 
-The TouchDesigner bridge runs **arbitrary Python inside your TD process** — that
-is what lets the assistant build networks for you. Treat it like an open door to
-the machine TD runs on:
+The TouchDesigner bridge can run **arbitrary Python inside your TD process** when
+you explicitly enable those routes. Treat it like a privileged control surface
+for the machine TD runs on:
 
 - **The Web Server DAT listens on its port (default `9980`) on all network
-  interfaces.** Anyone who can reach `http://<your-ip>:9980` can run code on that
-  machine. Only run it on a trusted network, and/or firewall the port to
+  interfaces.** Only run it on a trusted network, and/or firewall the port to
   localhost.
 - **Turn on bridge auth for untrusted networks:** set `TDMCP_BRIDGE_TOKEN` to a
   shared secret in **both** the server's environment and TouchDesigner's
   environment. The bridge then rejects any request without a matching
   `Authorization: Bearer <token>` (HTTP `401`). Unset (default) keeps the
-  zero-config local flow.
-- `TDMCP_RAW_PYTHON=off` hides only the two **raw-Python MCP tools**
-  (`execute_python_script`, `exec_node_method`) where the *client* authors the
-  code. It is **not** a code-execution kill-switch: many higher-level tools still
-  send their own templated Python to `/api/exec`, and a direct network caller
-  could hit `/api/exec` and node-`method` regardless. To actually close code
-  execution, set `TDMCP_BRIDGE_ALLOW_EXEC=0` in TouchDesigner's environment — the
-  authoritative gate (defense in depth that holds even without a token); the
-  structured endpoints keep working.
+  zero-config local flow for non-code routes.
+- `TDMCP_RAW_PYTHON=off` and `TDMCP_TOOL_PROFILE=safe` are the server defaults.
+  They hide client-authored raw-code tools from MCP clients. To enable
+  code-bearing bridge routes (`/api/exec`, node `method`, parameter
+  expression/bind writes and DAT text writes), set both
+  `TDMCP_BRIDGE_ALLOW_EXEC=1` and a non-empty `TDMCP_BRIDGE_TOKEN` in
+  TouchDesigner's environment.
 - The MCP server binds to loopback (`127.0.0.1`) for both transports and enables
   DNS-rebinding protection on HTTP.
 - **The bridge refuses browser cross-origin requests.** Any request carrying an

@@ -291,7 +291,7 @@ class InstallPackageHelperTests(unittest.TestCase):
             owner.par.Token.val = " "
             namespace["_configure_security"](owner)
             self.assertIsNone(os.environ.get("TDMCP_BRIDGE_TOKEN"))
-            self.assertEqual(os.environ.get("TDMCP_BRIDGE_ALLOW_EXEC"), "1")
+            self.assertEqual(os.environ.get("TDMCP_BRIDGE_ALLOW_EXEC"), "0")
         finally:
             if previous_token is None:
                 os.environ.pop("TDMCP_BRIDGE_TOKEN", None)
@@ -333,7 +333,7 @@ class InstallPackageHelperTests(unittest.TestCase):
         self.assertEqual(comp.par.Modulesdir.val, "/opt/td/modules")
         self.assertEqual(comp.par.Repozip.val, install.DEFAULT_PACKAGE_BOOTSTRAP_REPO_ZIP)
         self.assertEqual(comp.par.Bootstrapdest.val, install.DEFAULT_PACKAGE_BOOTSTRAP_DEST)
-        self.assertEqual(comp.par.Allowexec.val, True)
+        self.assertEqual(comp.par.Allowexec.val, False)
 
     def test_run_lays_out_runtime_bridge_nodes_without_overlap(self):
         fake_td = _FakeTd()

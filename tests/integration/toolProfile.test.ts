@@ -54,6 +54,7 @@ const SAFE_PROFILE_EXCLUDE = [
   "swap_operator",
   "export_sop_to_svg",
   "generative_classics_pack",
+  "checksum_and_verify_pack",
   "create_safety_blackout_chain",
 ];
 
@@ -81,13 +82,15 @@ async function toolNames(env: NodeJS.ProcessEnv = {}): Promise<string[]> {
 }
 
 describe("integration: TDMCP_TOOL_PROFILE", () => {
-  it("default (full) registers the destructive/raw tools", async () => {
+  it("default safe profile hides the destructive/raw tools", async () => {
     const names = await toolNames();
-    expect(names).toEqual(expect.arrayContaining(SAFE_PROFILE_EXCLUDE));
+    for (const name of SAFE_PROFILE_EXCLUDE) {
+      expect(names).not.toContain(name);
+    }
   });
 
-  it("explicit full registers the destructive/raw tools", async () => {
-    const names = await toolNames({ TDMCP_TOOL_PROFILE: "full" });
+  it("explicit full with raw Python enabled registers the destructive/raw tools", async () => {
+    const names = await toolNames({ TDMCP_TOOL_PROFILE: "full", TDMCP_RAW_PYTHON: "on" });
     expect(names).toEqual(expect.arrayContaining(SAFE_PROFILE_EXCLUDE));
   });
 
@@ -134,15 +137,15 @@ describe("integration: TDMCP_TOOL_PROFILE", () => {
   });
 
   it("safe hides exactly SAFE_PROFILE_EXCLUDE.size fewer tools than full", async () => {
-    const full = await toolNames({ TDMCP_TOOL_PROFILE: "full" });
+    const full = await toolNames({ TDMCP_TOOL_PROFILE: "full", TDMCP_RAW_PYTHON: "on" });
     const safe = await toolNames({ TDMCP_TOOL_PROFILE: "safe" });
     expect(safe.length).toBeLessThan(full.length);
     expect(full.length - safe.length).toBe(SAFE_PROFILE_EXCLUDE.length);
-    expect(SAFE_PROFILE_EXCLUDE.length).toBe(30);
+    expect(SAFE_PROFILE_EXCLUDE.length).toBe(31);
   });
 
   it("safe exclusion list matches destructive tool annotations", async () => {
-    const fullTools = await toolList({ TDMCP_TOOL_PROFILE: "full" });
+    const fullTools = await toolList({ TDMCP_TOOL_PROFILE: "full", TDMCP_RAW_PYTHON: "on" });
     const destructiveNames = fullTools
       .filter((tool) => tool.annotations?.destructiveHint === true)
       .map((tool) => tool.name)
@@ -151,7 +154,7 @@ describe("integration: TDMCP_TOOL_PROFILE", () => {
   });
 
   it("safe ⊇ rawPython=off (composition): safe hides everything rawPython=off hides", async () => {
-    const full = await toolNames({ TDMCP_TOOL_PROFILE: "full" });
+    const full = await toolNames({ TDMCP_TOOL_PROFILE: "full", TDMCP_RAW_PYTHON: "on" });
     const rawOff = await toolNames({ TDMCP_RAW_PYTHON: "off" });
     const safe = await toolNames({ TDMCP_TOOL_PROFILE: "safe" });
     const hiddenByRawOff = full.filter((n) => !rawOff.includes(n));

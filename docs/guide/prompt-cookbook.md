@@ -920,25 +920,13 @@ readout and panic controls in one phone/laptop page. Keep it on a trusted networ
 compatible while adding front-of-house readouts: stereo VU, BPM, FPS / cook overlay,
 cue timeline strip and a safer two-step panic surface.*
 
-> *"Dry-run the AI show director: allow a pre-approved band intro cue, queue a
-> three-second fog request for operator approval, and block a blackout request."*
+> *"Create an autopilot for the three saved cues on this control panel: cycle every
+> eight beats, morph between cues over two seconds, and expose an Active toggle I
+> can pause during soundcheck."*
 
-<video :src="withBase('/examples/show-director-policy-queue.mp4')" autoplay loop muted playsinline style="width:100%;max-width:480px;border-radius:8px;display:block"></video>
-
-*`tdmcp-agent show-director` is a policy surface, not an unsafe hardware trigger. It
-validates structured show intents, returns allow / approval / block decisions, keeps
-an approval queue and audit log, and marks every action plan as dry-run-only until a
-human/operator path resolves it.*
-
-> *"Plan a 20-minute set across my three scenes in dry-run mode first — show me
-> what the AI director will do before it touches anything."*
-
-<video :src="withBase('/examples/show-director-policy-queue.mp4')" autoplay loop muted playsinline style="width:100%;max-width:480px;border-radius:8px;display:block"></video>
-
-*`create_autopilot` runs each show-directing call through the policy layer in
-dry-run mode and returns the planned action + rationale (which scene, which
-transition, when) so the artist can preview an autonomous set before it touches
-the bridge. Approve, edit or reject before the show runs.*
+*`create_autopilot` builds a local cue/randomization engine inside TouchDesigner.
+It stays close to the patch: stored cues, Beat CHOP timing, morph controls and a
+visible Active toggle that the operator can override live.*
 
 > *"Give me a front-of-house dashboard with stereo VU meters, live BPM from my
 > tempo detector, FPS overlay, the next-cue strip, and a sticky PANIC bar."*
@@ -1074,15 +1062,12 @@ up with a wall, screen or object.*
 with bridge/LLM secrets commented for manual entry. It is a small tool, but it makes
 touring-machine setup repeatable instead of tribal knowledge.*
 
-> *"Set up a two-projector rehearsal for the AI-Controlled Party — one wall for the
-> main visual, one for the lyrics — and synchronise them on the same cue list."*
-
-<video :src="withBase('/examples/ai-party-two-projector-rehearsal.mp4')" autoplay loop muted playsinline style="width:100%;max-width:480px;border-radius:8px;display:block"></video>
+> *"Set up a two-projector rehearsal: one wall for the main visual, one for a lyric
+> overlay, and synchronise them on the same cue list."*
 
 *`create_multi_output` wires two `outTOP`s to two physical displays via
 `setup_output`, sharing a single `compose_cue_list` clock so the lyric overlay
-flips in lockstep with scene changes. Mirrors the two-wall ensaio rig the
-AI-Controlled Party uses for offline rehearsals.*
+flips in lockstep with scene changes.*
 
 **What you'll get:** stage-prep tools for displays, GPU capability, DMX / Art-Net,
 shared-memory IPC and multi-agent fanout. These are infrastructure surfaces, so the
@@ -1643,11 +1628,11 @@ scriptable one-shot answers. The default model/tier/step budget can also come fr
 `TDMCP_LLM_*`.*
 
 > *"Expose `tdmcp://prompts`, search `tdmcp://recipes/search/audio`, and read
-> `tdmcp://cookbook/pt` before choosing which full-system prompt to run."*
+> `tdmcp://cookbook` before choosing which full-system prompt to run."*
 
 <video :src="withBase('/examples/mcp-resource-catalog.mp4')" autoplay loop muted playsinline style="width:100%;max-width:480px;border-radius:8px;display:block"></video>
 
-*The prompt catalog, recipe search and localized cookbook are MCP resources now,
+*The prompt catalog, recipe search and prompt cookbook are MCP resources now,
 so agents can ground their next move in the same docs a human reads instead of
 remembering stale prompt names.*
 

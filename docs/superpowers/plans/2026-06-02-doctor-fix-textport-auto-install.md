@@ -112,7 +112,6 @@ Expected: PASS.
 **Files:**
 - Modify: `docs/ROADMAP.md`
 - Modify: `docs/guide/prompt-cookbook.md`
-- Modify: `docs/pt/guide/prompt-cookbook.md`
 
 - [x] **Step 1: Update docs**
 

@@ -328,7 +328,8 @@ def package_callbacks_source(
         "    }\n\n"
         "def _configure_security(owner):\n"
         "    token = str(_read(owner, 'Token', '') or '').strip()\n"
-        "    allow_exec = _as_bool(_read(owner, 'Allowexec', True))\n"
+        "    requested_allow_exec = _as_bool(_read(owner, 'Allowexec', False))\n"
+        "    allow_exec = bool(token) and requested_allow_exec\n"
         "    if token:\n"
         "        os.environ['TDMCP_BRIDGE_TOKEN'] = token\n"
         "        print('[tdmcp package] TDMCP_BRIDGE_TOKEN set for this TD process')\n"
@@ -336,7 +337,9 @@ def package_callbacks_source(
         "        os.environ.pop('TDMCP_BRIDGE_TOKEN', None)\n"
         "        print('[tdmcp package] No Token set; cleared TDMCP_BRIDGE_TOKEN for this TD process')\n"
         "    os.environ['TDMCP_BRIDGE_ALLOW_EXEC'] = '1' if allow_exec else '0'\n"
-        "    if not allow_exec:\n"
+        "    if requested_allow_exec and not token:\n"
+        "        print('[tdmcp package] Allow Exec requested, but code endpoints still require a Token')\n"
+        "    elif not allow_exec:\n"
         "        print('[tdmcp package] TDMCP_BRIDGE_ALLOW_EXEC=0; arbitrary exec endpoints disabled')\n"
         "    return token, allow_exec\n\n"
         "def install_bridge(source=None, reinstall=False):\n"
@@ -427,7 +430,8 @@ def _package_readme_source(
         "- Leave Modules Dir blank to download td/modules from Repo Zip.\n\n"
         "Security guidance:\n"
         "- Set Token to populate TDMCP_BRIDGE_TOKEN for this TD process.\n"
-        "- Turn Allow Exec off to set TDMCP_BRIDGE_ALLOW_EXEC=0.\n"
+        "- Leave Allow Exec off unless raw Python or node-method calls are needed.\n"
+        "- Allow Exec requires a non-empty Token; both gates must be enabled for code-bearing routes.\n"
         "- Firewall the Web Server DAT port to localhost on untrusted networks.\n"
     ) % (port, parent_path, container, modules_line, repo_zip, bootstrap_dest)
 
@@ -523,7 +527,7 @@ def _add_package_controls(comp, port, parent_path, container, modules_dir, repo_
     _append_custom_par(page, comp, "Str", "Repozip", repo_zip, label="Repo Zip")
     _append_custom_par(page, comp, "Str", "Bootstrapdest", bootstrap_dest, label="Bootstrap Dest")
     _append_custom_par(page, comp, "Str", "Token", "", label="Token")
-    _append_custom_par(page, comp, "Toggle", "Allowexec", True, label="Allow Exec")
+    _append_custom_par(page, comp, "Toggle", "Allowexec", False, label="Allow Exec")
     _append_custom_par(page, comp, "Str", "Laststatus", "not checked", label="Last Status")
 
     _set_par_value(comp, "Bridgeport", port)
@@ -532,7 +536,7 @@ def _add_package_controls(comp, port, parent_path, container, modules_dir, repo_
     _set_par_value(comp, "Modulesdir", modules_dir or "")
     _set_par_value(comp, "Repozip", repo_zip)
     _set_par_value(comp, "Bootstrapdest", bootstrap_dest)
-    _set_par_value(comp, "Allowexec", True)
+    _set_par_value(comp, "Allowexec", False)
     _set_par_value(comp, "Laststatus", "not checked")
 
 
@@ -660,12 +664,11 @@ def run(
 
     print("[tdmcp] bridge running on port %d (%s)" % (port, comp.path))
     print(
-        "[tdmcp] SECURITY: the Web Server DAT listens on ALL network interfaces and, by "
-        "default, executes arbitrary Python (the /api/exec and node-method endpoints) with "
-        "no authentication. On a shared/untrusted network, harden it: (1) set the "
-        "TDMCP_BRIDGE_TOKEN env var (same value on the Node server) to require a bearer "
-        "token; (2) set TDMCP_BRIDGE_ALLOW_EXEC=0 to refuse the arbitrary-code endpoints; "
-        "and/or firewall port %d to localhost." % port
+        "[tdmcp] SECURITY: the Web Server DAT listens on ALL network interfaces. "
+        "Code-bearing endpoints are disabled unless BOTH TDMCP_BRIDGE_ALLOW_EXEC=1 "
+        "and a non-empty TDMCP_BRIDGE_TOKEN are set in this TouchDesigner process. "
+        "On a shared/untrusted network, set a bridge token and/or firewall port %d "
+        "to localhost." % port
     )
     return comp
 

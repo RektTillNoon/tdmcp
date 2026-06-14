@@ -70,7 +70,7 @@ repo proper. `_workspace/` is preserved for audit / re-runs.
 
 ## After the run
 
-Summarize to the user (in Portuguese): what changed in the repo, the contents of
+Summarize to the user: what changed in the repo, the contents of
 `02_form-answers.md` and the QA verdict, and the explicit **Needs human before
 submit** list (support email, privacy contact, cutting a new release so the
 `.mcpb` asset exists, and the actual form click — which only the user can do).

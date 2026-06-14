@@ -43,9 +43,9 @@ class _Forbidden(PermissionError):
 def _required_token():
     """The shared bearer token the bridge enforces, or None when auth is off.
 
-    Off by default (zero-config local flow). Launch TouchDesigner with the
-    `TDMCP_BRIDGE_TOKEN` environment variable set — to the SAME value the Node
-    server uses — to require authentication on every request.
+    Launch TouchDesigner with the `TDMCP_BRIDGE_TOKEN` environment variable set
+    to the SAME value the Node server uses to require authentication on every
+    request. Dangerous code-bearing routes also refuse to run without this token.
     """
     token = os.environ.get("TDMCP_BRIDGE_TOKEN")
     return token or None
@@ -54,15 +54,28 @@ def _required_token():
 def _exec_allowed():
     """Whether the arbitrary-code endpoints (`/api/exec`, node `method`) are enabled.
 
-    On by default. Set `TDMCP_BRIDGE_ALLOW_EXEC` to 0/false/no/off in TouchDesigner's
-    environment to reject them at the bridge — defense in depth that holds even against
-    a direct network caller, independent of the Node server's own `TDMCP_RAW_PYTHON`
-    gate (which only hides the tools client-side). Structured endpoints stay available.
+    Off by default. Set `TDMCP_BRIDGE_ALLOW_EXEC` to 1/true/yes/on AND set a
+    non-empty `TDMCP_BRIDGE_TOKEN` in TouchDesigner's environment to enable them
+    at the bridge. Requiring both switches prevents an all-interface bridge from
+    becoming an unauthenticated code-execution endpoint by default.
     """
     raw = os.environ.get("TDMCP_BRIDGE_ALLOW_EXEC")
     if raw is None:
-        return True
-    return raw.strip().lower() not in ("0", "false", "no", "off")
+        return False
+    requested = raw.strip().lower() in ("1", "true", "yes", "on")
+    return requested and bool(_required_token())
+
+
+def _require_exec_allowed(action):
+    if not _exec_allowed():
+        raise _Forbidden(
+            "Forbidden: %s requires TDMCP_BRIDGE_ALLOW_EXEC=1 and a non-empty "
+            "TDMCP_BRIDGE_TOKEN." % action
+        )
+
+
+def _param_mode_is_code_bearing(mode):
+    return str(mode or "expression").strip().lower() in ("expression", "bind")
 
 
 def _find_header(request, name):
@@ -276,8 +289,7 @@ def _route_post_root(rest, body):
         )
 
     if rest == ["exec"]:
-        if not _exec_allowed():
-            raise _Forbidden("Forbidden: arbitrary code execution is disabled (TDMCP_BRIDGE_ALLOW_EXEC=0).")
+        _require_exec_allowed("arbitrary code execution")
         _require(body, "script")
         return api_service.exec_script(body["script"], body.get("return_output", True))
 
@@ -346,10 +358,7 @@ def _route_projects(method, rest, query):
 
 def _route_node_special(method, rest, query, body):
     if rest[-1] == "method" and method == "POST":
-        if not _exec_allowed():
-            raise _Forbidden(
-                "Forbidden: arbitrary method calls are disabled (TDMCP_BRIDGE_ALLOW_EXEC=0)."
-            )
+        _require_exec_allowed("arbitrary method calls")
         _require(body, "method")
         return api_service.call_method(
             _node_path(rest[1:-1]), body["method"], body.get("args", []), body.get("kwargs", {})
@@ -369,6 +378,8 @@ def _route_node_special(method, rest, query, body):
 
 def _route_node_param_mode(method, rest, body):
     if method == "PATCH" and len(rest) >= 4 and rest[-1] == "mode" and rest[-3] == "params":
+        if _param_mode_is_code_bearing(body.get("mode", "expression")):
+            _require_exec_allowed("code-bearing parameter modes")
         return param_text_service.set_param_mode(
             _node_path(rest[1:-3]),
             unquote(rest[-2]),
@@ -402,6 +413,7 @@ def _route_nodes(method, rest, query, body):
     if method == "GET" and rest[-1] == "text":
         return _route_dat_text_get(rest)
     if method == "PUT" and rest[-1] == "text":
+        _require_exec_allowed("DAT text writes")
         _require(body, "text")
         return param_text_service.put_dat_text(_node_path(rest[1:-1]), body["text"])
     return _route_node_crud(method, rest, body)

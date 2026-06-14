@@ -335,7 +335,9 @@ export class TouchDesignerClient {
     });
   }
 
-  // --- Param-mode + DAT-text endpoints (survive ALLOW_EXEC=0) ---
+  // --- Parameter/DAT helpers ---
+  // Reads and constant writes are bridge-safe with exec disabled. Code-bearing
+  // expression/bind writes and DAT text writes require bridge code-write permission.
   readParameterModes(path: string, keys?: string[], nonDefaultOnly = false) {
     return this.request("GET", `/api/nodes/${segment(path)}/params`, ParamModesSchema, undefined, {
       modes: true,

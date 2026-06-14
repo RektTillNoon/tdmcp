@@ -9,9 +9,10 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, posix, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { isPathInside } from "../../utils/pathContainment.js";
 import { errorResult, structuredResult } from "../result.js";
 import type { ToolContext, ToolRegistrar } from "../types.js";
 
@@ -63,6 +64,42 @@ interface ChecksumManifest {
 
 const MANIFEST_KIND = "tdmcp-checksum-manifest";
 const MANIFEST_FILE = "tdmcp-checksums.json";
+
+function resolveInside(root: string, relPath: string): string {
+  const normalized = relPath.replace(/\\/g, "/");
+  if (
+    !normalized ||
+    normalized.includes("\0") ||
+    normalized.startsWith("/") ||
+    /^[a-zA-Z]:/.test(normalized)
+  ) {
+    throw new Error(`Path escapes pack root: ${relPath}`);
+  }
+  const parts = normalized.split("/").filter(Boolean);
+  if (parts.some((part) => part === "." || part === "..")) {
+    throw new Error(`Path escapes pack root: ${relPath}`);
+  }
+  const rootAbs = resolve(root);
+  const target = resolve(rootAbs, ...parts);
+  if (!isPathInside(rootAbs, target)) {
+    throw new Error(`Path escapes pack root: ${relPath}`);
+  }
+  return target;
+}
+
+function resolveManifestOut(root: string, requested: string | undefined): string {
+  const rootAbs = resolve(root);
+  const target =
+    requested === undefined
+      ? join(rootAbs, MANIFEST_FILE)
+      : isAbsolute(requested)
+        ? resolve(requested)
+        : resolve(rootAbs, requested);
+  if (!isPathInside(rootAbs, target)) {
+    throw new Error(`manifest_out must stay inside the pack root: ${requested}`);
+  }
+  return target;
+}
 
 // ── Glob helper (no external dep) ───────────────────────────────────────────
 
@@ -240,7 +277,8 @@ async function computeChecksums(
     files,
   };
 
-  const manifestOut = args.manifest_out ?? join(isDir ? absPath : dirname(absPath), MANIFEST_FILE);
+  const outputRoot = isDir ? absPath : dirname(absPath);
+  const manifestOut = resolveManifestOut(outputRoot, args.manifest_out);
   mkdirSync(dirname(manifestOut), { recursive: true });
   writeFileSync(manifestOut, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 
@@ -344,7 +382,13 @@ async function verifyChecksums(
 
   // Check each expected entry
   for (const [posixRel, exp] of expected.entries()) {
-    const absFile = join(rootDir, posixRel.split(posix.sep).join(sep));
+    let absFile: string;
+    try {
+      absFile = resolveInside(rootDir, posixRel);
+    } catch (err) {
+      result.errors.push(err instanceof Error ? err.message : String(err));
+      continue;
+    }
     if (!existsSync(absFile)) {
       result.missing.push(posixRel);
       continue;
@@ -443,6 +487,7 @@ export const registerChecksumAndVerifyPack: ToolRegistrar = (server, ctx) =>
         "action=compute walks a path and writes a tdmcp-checksums.json manifest. " +
         "action=verify re-hashes files and reports ok/mismatch/missing/extra. No TD bridge required.",
       inputSchema: checksumAndVerifyPackSchema.shape,
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
     (args) => checksumAndVerifyPackImpl(ctx, args),
   );

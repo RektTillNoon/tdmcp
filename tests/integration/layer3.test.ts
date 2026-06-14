@@ -22,7 +22,7 @@ async function connectClient(env: NodeJS.ProcessEnv = {}) {
 
 describe("integration: Layer 3 over the MCP protocol", () => {
   it("exposes the core Layer 3 tools", async () => {
-    const client = await connectClient();
+    const client = await connectClient({ TDMCP_TOOL_PROFILE: "full", TDMCP_RAW_PYTHON: "on" });
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name);
     expect(names).toEqual(
@@ -53,7 +53,7 @@ describe("integration: Layer 3 over the MCP protocol", () => {
   });
 
   it("marks the Python escape hatches as destructive", async () => {
-    const client = await connectClient();
+    const client = await connectClient({ TDMCP_TOOL_PROFILE: "full", TDMCP_RAW_PYTHON: "on" });
     const tools = (await client.listTools()).tools;
     for (const name of ["execute_python_script", "exec_node_method", "create_python_script"]) {
       const tool = tools.find((t) => t.name === name);
@@ -66,7 +66,7 @@ describe("integration: Layer 3 over the MCP protocol", () => {
   // destructiveHint=true so a future docs/annotation pass cannot silently downgrade
   // the safety signal MCP clients rely on. listTools() returns every layer's tools.
   it("marks node-removing and state-overwriting tools as destructive", async () => {
-    const client = await connectClient();
+    const client = await connectClient({ TDMCP_TOOL_PROFILE: "full", TDMCP_RAW_PYTHON: "on" });
     const tools = (await client.listTools()).tools;
     for (const name of ["delete_td_node", "create_panic", "manage_component"]) {
       const tool = tools.find((t) => t.name === name);

@@ -53,13 +53,20 @@ const ComponentManifestSchema = z
     docs: z.array(z.string()).default([]),
     recipes: z.array(z.string()).default([]),
   })
-  .passthrough();
+  .strip();
 
 type ComponentManifest = z.infer<typeof ComponentManifestSchema>;
 
 function manifestCandidates(path: string): string[] {
   const full = resolve(path);
-  if (existsSync(full) && statSync(full).isFile()) return [full];
+  if (existsSync(full) && statSync(full).isFile()) {
+    if (!MANIFEST_FILE_NAMES.has(basename(full))) {
+      throw new Error(
+        `Manifest path must be one of ${[...MANIFEST_FILE_NAMES].join(", ")}: ${full}`,
+      );
+    }
+    return [full];
+  }
   return [
     join(full, "tdmcp-component.json"),
     join(full, "manifest.json"),

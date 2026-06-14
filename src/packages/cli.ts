@@ -74,7 +74,7 @@ function usage(): string {
     "  tdmcp search [query] [--json]",
     "  tdmcp list [--installed] [--available] [--json]",
     "  tdmcp info <lib> [--json]",
-    "  tdmcp install <lib> [--project /project1] [--name customName] [--dry-run] [--pin <ref>] [--json] [--yes] [--allow-python-deps] [--allow-external]",
+    "  tdmcp install <lib> [--project /project1] [--name customName] [--dry-run] [--import-live] [--pin <ref>] [--json] [--yes] [--allow-python-deps] [--allow-external]",
     "  tdmcp uninstall <lib> [--project /project1] [--json] [--yes]",
     "  tdmcp doctor [<lib>] [--json]",
     "  tdmcp packages path [--json]",
@@ -158,6 +158,7 @@ export async function runPackageCli(
         yes: { type: "boolean", default: false },
         "allow-python-deps": { type: "boolean", default: false },
         "allow-external": { type: "boolean", default: false },
+        "import-live": { type: "boolean", default: false },
       });
       const values = parsed.values as ParsedValues;
       const id = parsed.positionals[0];
@@ -179,7 +180,11 @@ export async function runPackageCli(
         yes: Boolean(values.yes),
         allowPythonDeps: Boolean(values["allow-python-deps"]),
         allowExternal: Boolean(values["allow-external"]),
-        bridge: values["dry-run"] ? { mode: "offline" } : (opts.bridge ?? defaultBridge()),
+        importLive: Boolean(values["import-live"]),
+        bridge:
+          values["dry-run"] || !values["import-live"]
+            ? { mode: "offline" }
+            : (opts.bridge ?? defaultBridge()),
       });
       if (values.json) return ok(json(report));
       return ok(

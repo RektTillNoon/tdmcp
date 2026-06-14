@@ -267,6 +267,24 @@ describe("package install planning", () => {
     });
   });
 
+  it("rejects release asset names that are not single filename segments", async () => {
+    const manifest = resolvePackage("shader-park-td");
+    expect(manifest).toBeDefined();
+    if (!manifest) throw new Error("shader-park-td manifest missing");
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        tag_name: "v1.2.3",
+        zipball_url: "https://zipball",
+        assets: [{ name: "../ShaderPark.tox", browser_download_url: "https://asset/tox" }],
+      }),
+    })) as unknown as typeof fetch;
+
+    await expect(resolveGithubReleaseDownloadPlan(manifest, fetchImpl)).rejects.toThrow(
+      /Unsafe GitHub release asset name/,
+    );
+  });
+
   it("honors an explicit release asset selector", async () => {
     const manifest = resolvePackage("shader-park-td");
     expect(manifest).toBeDefined();
@@ -326,6 +344,38 @@ describe("package install planning", () => {
       );
       const state = readPackageState(createPackagePaths({ rootDir: root }));
       expect(state.packages[0]?.ref).toBe("v1.2.3");
+    } finally {
+      cleanup(root);
+    }
+  });
+
+  it("stages packages without importing TOX content unless importLive is explicit", async () => {
+    const root = tempRoot();
+    const downloader = vi.fn(async (_url: string, filePath: string) => {
+      writeFileSync(filePath, "fake archive");
+    });
+    const extractor = vi.fn(async (_archivePath: string, destDir: string) => {
+      writeFileSync(join(destDir, "MediaPipe.tox"), "tox");
+    });
+    const bridge = {
+      mode: "client" as const,
+      getInfo: vi.fn(async () => ({ td_version: "2023.12000" })),
+      executePythonScript: vi.fn(async () => ({ stdout: "{}" })),
+      getNodeErrors: vi.fn(async () => ({ errors: [] })),
+    };
+    try {
+      const report = await installPackage("mediapipe-touchdesigner", {
+        rootDir: root,
+        downloader,
+        extractor,
+        bridge,
+        projectPath: "/project1",
+        yes: true,
+      });
+      expect(report.status).toBe("staged");
+      expect(report.bridge?.warnings.join("\n")).toMatch(/Package staged only/);
+      expect(bridge.getInfo).not.toHaveBeenCalled();
+      expect(bridge.executePythonScript).not.toHaveBeenCalled();
     } finally {
       cleanup(root);
     }
@@ -426,6 +476,7 @@ describe("package install planning", () => {
         extractor,
         bridge,
         projectPath: "/project1",
+        importLive: true,
         yes: true,
       });
       expect(report.status).toBe("imported");
@@ -457,6 +508,7 @@ describe("package install planning", () => {
         downloader,
         extractor,
         bridge,
+        importLive: true,
         yes: false,
       });
       expect(report.status).toBe("staged");
@@ -560,6 +612,42 @@ describe("package doctor and CLI", () => {
       expect(readPackageState(paths).packages.map((pkg) => pkg.id)).toEqual(["shader-park-td"]);
     } finally {
       cleanup(root);
+    }
+  });
+
+  it("refuses to delete a staged path outside the managed package root", async () => {
+    const root = tempRoot();
+    const outside = tempRoot();
+    try {
+      const paths = createPackagePaths({ rootDir: root });
+      writeFileSync(join(outside, "keep.txt"), "do not delete");
+      writePackageState(paths, {
+        version: 1,
+        packages: [
+          {
+            id: "raytk",
+            displayName: "RayTK",
+            sourceUrl: "https://github.com/t3kt/raytk",
+            ref: "main",
+            status: "staged",
+            stagedPath: outside,
+            artifacts: [],
+            warnings: [],
+            installedAt: "2026-05-28T00:00:00.000Z",
+            updatedAt: "2026-05-28T00:00:00.000Z",
+          },
+        ],
+      });
+
+      const report = await uninstallPackage("raytk", { rootDir: root, yes: true });
+
+      expect(report.removed).toBe(true);
+      expect(report.warnings.join("\n")).toMatch(/Refused to delete stagedPath outside/);
+      expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("do not delete");
+      expect(readPackageState(paths).packages).toHaveLength(0);
+    } finally {
+      cleanup(root);
+      cleanup(outside);
     }
   });
 });

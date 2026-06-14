@@ -107,7 +107,7 @@ names. It owns all shared files:
 - `src/tools/layer1/index.ts`;
 - `src/cli/agent.ts`;
 - `recipes/interactive_projection_mapping.json` if the recipe slice is active;
-- EN/PT docs/cookbook pages if docs are active.
+- English docs/cookbook pages if docs are active.
 
 The integrator must run `npm run typecheck` and `npm run build`. If docs/recipes
 changed, also run `npm run validate:recipes` and the docs generation/build gate
@@ -120,7 +120,7 @@ Invoke `interactive-projection-qa` incrementally:
 1. schema/tool/test shape;
 2. registry and CLI command;
 3. recipe validation;
-4. docs honesty and EN/PT parity if touched;
+4. docs honesty and cookbook alignment if touched;
 5. synthetic live build when bridge is reachable;
 6. USB camera/projector validation only when the user confirms hardware is ready.
 

@@ -20,7 +20,7 @@ function pageUrl(relativePath: string): string {
   return HOSTNAME + p;
 }
 
-// Artist track — the only section that is translated (EN + PT-BR).
+// Artist track.
 const artistGuide = (base: string) => [
   { text: "What is tdmcp?", link: `${base}/what-is-tdmcp` },
   {
@@ -36,37 +36,12 @@ const artistGuide = (base: string) => [
   { text: "Body & pose tracking", link: `${base}/body-tracking` },
   { text: "Shader Park", link: `${base}/shader-park` },
   { text: "Use from TouchDesigner (LOPs)", link: `${base}/lops-integration` },
-  { text: "AI-Controlled Party", link: `${base}/ai-controlled-party` },
   { text: "Prompt cookbook", link: `${base}/prompt-cookbook` },
   { text: "Reusable components", link: `${base}/components` },
   { text: "Recipe gallery", link: `${base}/recipes` },
   { text: "Troubleshooting", link: `${base}/troubleshooting` },
   { text: "Glossary", link: `${base}/glossary` },
   { text: "FAQ", link: `${base}/faq` },
-];
-
-const artistGuidePt = [
-  { text: "O que é o tdmcp?", link: "/pt/guide/what-is-tdmcp" },
-  {
-    text: "Primeiros passos",
-    collapsed: false,
-    items: [
-      { text: "Claude (Desktop e Code)", link: "/pt/guide/install" },
-      { text: "Codex", link: "/pt/guide/codex" },
-      { text: "Copiloto local — sem API", link: "/pt/guide/local-copilot" },
-    ],
-  },
-  { text: "Seu primeiro visual", link: "/pt/guide/first-visual" },
-  { text: "Rastreamento de corpo", link: "/pt/guide/body-tracking" },
-  { text: "Shader Park", link: "/pt/guide/shader-park" },
-  { text: "Usar do TouchDesigner (LOPs)", link: "/pt/guide/lops-integration" },
-  { text: "Festa controlada por IA", link: "/pt/guide/ai-controlled-party" },
-  { text: "Receitas de prompt", link: "/pt/guide/prompt-cookbook" },
-  { text: "Componentes reutilizáveis", link: "/pt/guide/components" },
-  { text: "Galeria de receitas", link: "/pt/guide/recipes" },
-  { text: "Solução de problemas", link: "/pt/guide/troubleshooting" },
-  { text: "Glossário", link: "/pt/guide/glossary" },
-  { text: "FAQ", link: "/pt/guide/faq" },
 ];
 
 const devReference = [
@@ -140,16 +115,10 @@ export default defineConfig({
       ["meta", { name: "twitter:title", content: title }],
       ["meta", { name: "twitter:description", content: description }],
     ];
-    const isPt = pageData.relativePath.startsWith("pt/");
-    tags.push(
-      ["meta", { property: "og:locale", content: isPt ? "pt_BR" : "en_US" }],
-      ["meta", { property: "og:locale:alternate", content: isPt ? "en_US" : "pt_BR" }],
-    );
-    // Home pages: declare the EN/PT alternates so neither cannibalises the other.
-    if (pageData.relativePath === "index.md" || pageData.relativePath === "pt/index.md") {
+    tags.push(["meta", { property: "og:locale", content: "en_US" }]);
+    if (pageData.relativePath === "index.md") {
       tags.push(
         ["link", { rel: "alternate", hreflang: "en", href: HOSTNAME }],
-        ["link", { rel: "alternate", hreflang: "pt-BR", href: `${HOSTNAME}pt/` }],
         ["link", { rel: "alternate", hreflang: "x-default", href: HOSTNAME }],
       );
     }
@@ -230,138 +199,34 @@ export default defineConfig({
         }),
       ]);
     }
-    if (pageData.relativePath === "pt/guide/faq.md") {
-      const qa: [string, string][] = [
-        [
-          "Existe um servidor MCP para o TouchDesigner?",
-          "Sim — o tdmcp é um servidor open-source (MIT) de Model Context Protocol para o TouchDesigner. Ele conecta assistentes de IA como Claude, Cursor e Codex ao TouchDesigner, que então montam redes de nós de verdade a partir de comandos em linguagem natural.",
-        ],
-        [
-          "O Claude ou o Cursor conseguem controlar o TouchDesigner?",
-          "Sim. Com o tdmcp conectado, você descreve um visual em linguagem natural e o assistente cria, conecta, inspeciona e dá preview dos operadores de verdade dentro do seu projeto do TouchDesigner.",
-        ],
-        [
-          "Preciso saber programar, ou quais operadores usar?",
-          "Não. Você descreve o resultado que quer; o tdmcp carrega uma referência embutida dos operadores reais do TouchDesigner, então a IA escolhe e conecta eles por você.",
-        ],
-        [
-          "O tdmcp é gratuito?",
-          "Sim — é gratuito e open-source sob a licença MIT, e funciona com a edição não-comercial gratuita do TouchDesigner.",
-        ],
-        [
-          "Quais assistentes de IA funcionam com o tdmcp?",
-          "Claude Desktop (instalação em um clique), Claude Code, Codex e Cursor — qualquer cliente compatível com MCP.",
-        ],
-        [
-          "Funciona offline, sem API paga?",
-          "Ele inclui um copiloto LLM local (tdmcp chat) que resolve tarefas simples com um modelo local, e o servidor continua usável mesmo com o TouchDesigner fechado.",
-        ],
-        [
-          "O tdmcp roda no macOS e no Windows?",
-          "Sim, nos dois — onde quer que o TouchDesigner e o Node.js 20+ rodem.",
-        ],
-        [
-          "É seguro rodar?",
-          "A ponte roda dentro do seu próprio TouchDesigner, em localhost. Para redes não confiáveis você pode exigir um token e desativar os endpoints de execução de código.",
-        ],
-        [
-          "Como o tdmcp é diferente de outras tentativas de MCP para TouchDesigner?",
-          "Ele combina uma base de conhecimento dos operadores reais com uma ponte que executa dentro do TouchDesigner num ciclo criar → verificar → visualizar — então a IA usa operadores de verdade e corrige os próprios erros em vez de chutar.",
-        ],
-      ];
-      tags.push([
-        "script",
-        { type: "application/ld+json" },
-        JSON.stringify({
-          "@context": "https://schema.org",
-          "@type": "FAQPage",
-          inLanguage: "pt-BR",
-          mainEntity: qa.map(([q, a]) => ({
-            "@type": "Question",
-            name: q,
-            acceptedAnswer: { "@type": "Answer", text: a },
-          })),
-        }),
-      ]);
-    }
     return tags;
   },
 
   themeConfig: {
     search: { provider: "local" },
     socialLinks: [{ icon: "github", link: GITHUB }],
-  },
-
-  locales: {
-    root: {
-      label: "English",
-      lang: "en",
-      themeConfig: {
-        nav: [
-          { text: "Guide", link: "/guide/what-is-tdmcp", activeMatch: "/guide/" },
-          { text: "Reference", link: "/reference/architecture", activeMatch: "/reference/" },
-          { text: "Roadmap", link: "/roadmap" },
-          {
-            text: "Links",
-            items: [
-              { text: "GitHub", link: GITHUB },
-              { text: "npm", link: "https://www.npmjs.com/package/@dpantani/tdmcp" },
-              { text: "Changelog", link: `${GITHUB}/blob/main/CHANGELOG.md` },
-              { text: "Deployment", link: "/deployment" },
-            ],
-          },
+    nav: [
+      { text: "Guide", link: "/guide/what-is-tdmcp", activeMatch: "/guide/" },
+      { text: "Reference", link: "/reference/architecture", activeMatch: "/reference/" },
+      { text: "Roadmap", link: "/roadmap" },
+      {
+        text: "Links",
+        items: [
+          { text: "GitHub", link: GITHUB },
+          { text: "npm", link: "https://www.npmjs.com/package/@dpantani/tdmcp" },
+          { text: "Changelog", link: `${GITHUB}/blob/main/CHANGELOG.md` },
+          { text: "Deployment", link: "/deployment" },
         ],
-        sidebar: [
-          { text: "For artists", collapsed: false, items: artistGuide("/guide") },
-          { text: "For developers", collapsed: false, items: devReference },
-          { text: "Operations", collapsed: true, items: operations },
-        ],
-        editLink: {
-          pattern: `${GITHUB}/edit/main/docs/:path`,
-          text: "Edit this page on GitHub",
-        },
       },
-    },
-
-    pt: {
-      label: "Português",
-      lang: "pt-BR",
-      link: "/pt/",
-      themeConfig: {
-        nav: [
-          { text: "Guia", link: "/pt/guide/what-is-tdmcp", activeMatch: "/pt/guide/" },
-          {
-            text: "Docs para devs",
-            link: "/pt/reference/architecture",
-            activeMatch: "/pt/reference/",
-          },
-          { text: "Roadmap (EN)", link: "/roadmap" },
-        ],
-        sidebar: [
-          { text: "Para artistas", collapsed: false, items: artistGuidePt },
-          {
-            text: "Para desenvolvedores",
-            collapsed: false,
-            items: [
-              { text: "Arquitetura", link: "/pt/reference/architecture" },
-              { text: "Variáveis de ambiente", link: "/pt/reference/environment" },
-              { text: "Tools (em inglês)", link: "/reference/tools" },
-              { text: "Tool API contract (em inglês)", link: "/reference/tool-contract" },
-              { text: "CLI (em inglês)", link: "/reference/cli" },
-              { text: "Bridge & REST API (em inglês)", link: "/reference/bridge-api" },
-              { text: "Privacidade", link: "/pt/privacy" },
-            ],
-          },
-        ],
-        editLink: {
-          pattern: `${GITHUB}/edit/main/docs/:path`,
-          text: "Editar esta página no GitHub",
-        },
-        docFooter: { prev: "Anterior", next: "Próximo" },
-        outline: { label: "Nesta página" },
-        lastUpdatedText: "Atualizado em",
-        returnToTopLabel: "Voltar ao topo",
-      },
+    ],
+    sidebar: [
+      { text: "For artists", collapsed: false, items: artistGuide("/guide") },
+      { text: "For developers", collapsed: false, items: devReference },
+      { text: "Operations", collapsed: true, items: operations },
+    ],
+    editLink: {
+      pattern: `${GITHUB}/edit/main/docs/:path`,
+      text: "Edit this page on GitHub",
     },
   },
 });

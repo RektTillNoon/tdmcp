@@ -25,7 +25,7 @@ to check form completeness against the real requirements.
 
 ## What you verify (and how)
 
-- **Privacy gate:** the privacy page exists in EN + PT, is linked in both navs,
+- **Privacy gate:** the privacy page exists in English and is linked in the docs nav,
   and actually states the data-handling story. Open the files; don't assume.
 - **Docs build:** run `npm run docs:build`. It must pass. A privacy page that
   breaks the build is worse than no page.

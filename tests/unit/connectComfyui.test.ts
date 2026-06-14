@@ -24,12 +24,19 @@ import { makeTdServer, TD_BASE } from "../helpers/tdMock.js";
 // short-circuits without a bridge call when no absolute candidate exists.
 const TMP_DIR = mkdtempSync(join(tmpdir(), "tdmcp-comfyui-test-"));
 const FIXTURE_TOX = join(TMP_DIR, "TDComfyUI.tox");
+const ORIGINAL_PACKAGES_HOME = process.env.TDMCP_PACKAGES_HOME;
+process.env.TDMCP_PACKAGES_HOME = TMP_DIR;
 writeFileSync(FIXTURE_TOX, "stub");
 
 const server = makeTdServer();
 beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => {
+  if (ORIGINAL_PACKAGES_HOME === undefined) {
+    delete process.env.TDMCP_PACKAGES_HOME;
+  } else {
+    process.env.TDMCP_PACKAGES_HOME = ORIGINAL_PACKAGES_HOME;
+  }
   server.close();
   rmSync(TMP_DIR, { recursive: true, force: true });
 });

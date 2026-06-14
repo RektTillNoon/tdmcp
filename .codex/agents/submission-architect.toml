@@ -40,7 +40,7 @@ Write `_workspace/00_submission-spec.md` with these sections:
 1. **Path decision** — Desktop Extension (MCPB), one paragraph on why, with the
    remote path explicitly ruled out.
 2. **Gate checklist** — table: gate | requirement | current status | owner.
-3. **Pages to write** — what docs-author must author (privacy policy EN+PT;
+3. **Pages to write** — what docs-author must author (privacy policy;
    anything else the form requires a URL for), with target file paths + nav slot.
 4. **MCPB migration plan** — exact files bundle-engineer must change, derived from
    the repo (manifest, build script, package.json scripts, doc/script refs, any

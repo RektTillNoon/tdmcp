@@ -1,5 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { isPathInside } from "../utils/pathContainment.js";
 import { assertZipToolAvailable, extractZipSafe } from "./archive.js";
 import { scanPackageArtifacts } from "./artifacts.js";
 import { importPackageViaBridge } from "./bridge.js";
@@ -71,6 +72,12 @@ function statusForState(
 function downloadPlanFor(pkg: PackageManifest, pin?: string): PackageDownloadPlan | undefined {
   if (pkg.source.type !== "github") return undefined;
   return createGithubDownloadPlan(pkg, pin);
+}
+
+function assertSafeArchiveName(name: string): void {
+  if (!name || name.trim() !== name || name === "." || name === ".." || /[\\/]/.test(name)) {
+    throw new Error(`Unsafe package archive name: ${name}`);
+  }
 }
 
 function makeRecord(
@@ -185,6 +192,7 @@ export async function installPackage(
   }
 
   const segment = safePackageSegment(pkg.id);
+  assertSafeArchiveName(download.archiveName);
   const archiveDir = join(paths.cache, segment);
   const archivePath = join(archiveDir, download.archiveName);
   const stagedPath = join(paths.installRoot, segment);
@@ -227,11 +235,18 @@ export async function installPackage(
     );
   }
 
-  const bridge = await importPackageViaBridge(opts.bridge, pkg, artifacts, {
-    projectPath: opts.projectPath ?? "/project1",
-    name: opts.name,
-    yes: opts.yes,
-  });
+  const bridge = opts.importLive
+    ? await importPackageViaBridge(opts.bridge, pkg, artifacts, {
+        projectPath: opts.projectPath ?? "/project1",
+        name: opts.name,
+        yes: opts.yes,
+      })
+    : {
+        connected: false,
+        warnings: [
+          "Package staged only; pass --import-live or import_live:true to load .tox content into TouchDesigner.",
+        ],
+      };
   warnings.push(...bridge.warnings);
   if (bridge.fatal) warnings.push(bridge.fatal);
 
@@ -275,11 +290,16 @@ export async function uninstallPackage(
 
   if (
     existing.stagedPath &&
+    isPathInside(paths.installRoot, existing.stagedPath) &&
     existsSync(existing.stagedPath) &&
     (opts.yes || pkg?.uninstallStrategy.mode !== "manual")
   ) {
     rmSync(existing.stagedPath, { recursive: true, force: true });
   }
+  const unsafeStagedPath =
+    existing.stagedPath && !isPathInside(paths.installRoot, existing.stagedPath)
+      ? existing.stagedPath
+      : undefined;
   writePackageState(paths, {
     version: 1,
     packages: state.packages.filter((record) => record.id !== packageId),
@@ -289,8 +309,9 @@ export async function uninstallPackage(
     packageId,
     removed: true,
     stagedPath: existing.stagedPath,
-    warnings:
-      existing.bridgeTargetPath || pkg?.uninstallStrategy.mode === "manual"
+    warnings: unsafeStagedPath
+      ? [`Refused to delete stagedPath outside package root: ${unsafeStagedPath}`]
+      : existing.bridgeTargetPath || pkg?.uninstallStrategy.mode === "manual"
         ? ["Delete any imported TouchDesigner nodes or external app files manually."]
         : [],
     nextSteps: ["Run `tdmcp list --installed` to confirm package state."],

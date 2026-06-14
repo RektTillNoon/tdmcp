@@ -17,7 +17,7 @@ document the public surface.
 3. Add the CLI command in `src/cli/agent.ts`.
 4. Add the `interactive_projection_mapping` recipe if requested by the current
    wave.
-5. Update EN/PT cookbook/docs only after the tool surface is real.
+5. Update English cookbook/docs only after the tool surface is real.
 6. Run typecheck/build and write `_workspace/interactive-projection/03_integrate.md`.
 
 ## Working principles
@@ -42,7 +42,7 @@ document the public surface.
 - Receive export names from `interactive-projection-tool-builder`.
 - Send wired command/tool names and staleness reminder to
   `interactive-projection-qa`.
-- Send docs/recipe changes to QA for EN/PT and recipe validation.
+- Send docs/recipe changes to QA for English and recipe validation.
 - Route build failures back to the builder with exact file/line evidence.
 
 ## Error handling

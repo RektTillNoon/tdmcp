@@ -56,13 +56,12 @@
 - Modify: `src/tools/layer1/index.ts`
 - Modify: `src/cli/agent.ts`
 - Create: `docs/guide/shader-park.md`
-- Create: `docs/pt/guide/shader-park.md`
 - Modify: `docs/.vitepress/config.ts`
 - Modify: `README.md`
 
 - [ ] Register `create_shader_park` in Layer 1.
 - [ ] Add `tdmcp-agent shaderpark` command.
-- [ ] Add bilingual docs covering the npm compiler tool, the official `.tox` fetch path, and Animus as native recipe.
+- [ ] Add English docs covering the npm compiler tool, the official `.tox` fetch path, and Animus as native recipe.
 - [ ] Add the guide link to VitePress navigation and README docs table.
 
 ### Task 6: Harness verification

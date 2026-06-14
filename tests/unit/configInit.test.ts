@@ -31,6 +31,7 @@ describe("renderStarterConfig", () => {
       "TDMCP_RAW_PYTHON",
       "TDMCP_TOOL_PROFILE",
       "TDMCP_BRIDGE_TOKEN",
+      "TDMCP_ALLOW_REMOTE_BRIDGE_TOKEN",
       "TDMCP_LLM_BASE_URL",
       "TDMCP_LLM_MODEL",
       "TDMCP_LLM_API_KEY",

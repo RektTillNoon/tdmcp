@@ -452,6 +452,7 @@ describe("library and packaging tools", () => {
           version: "1.0.0",
           tox: "widget.tox",
           assets: ["widget.tox"],
+          privateToken: "secret",
         }),
         "utf8",
       );
@@ -461,6 +462,7 @@ describe("library and packaging tools", () => {
       const inspected = await inspectComponentManifestImpl(makeCtx(), { path: pkg });
       expect(inspected.isError).toBeFalsy();
       expect(inspected.structuredContent?.missing).toEqual([]);
+      expect(JSON.stringify(inspected.structuredContent)).not.toContain("secret");
 
       const attached = await attachDocsAsAssetsImpl(makeCtx(), {
         manifest_path: join(pkg, "tdmcp-component.json"),
@@ -488,6 +490,24 @@ describe("library and packaging tools", () => {
         entries: unknown[];
       };
       expect(index.entries).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses direct JSON files that are not component manifest filenames", async () => {
+    const dir = tmp();
+    try {
+      const secretJson = join(dir, "unexpected.json");
+      writeFileSync(secretJson, JSON.stringify({ privateToken: "super-private-token" }), "utf8");
+
+      const inspected = await inspectComponentManifestImpl(makeCtx(), { path: secretJson });
+
+      expect(inspected.isError).toBe(true);
+      expect(inspected.content[0]?.type === "text" ? inspected.content[0].text : "").toMatch(
+        /Manifest path must be one of/,
+      );
+      expect(JSON.stringify(inspected)).not.toContain("super-private-token");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

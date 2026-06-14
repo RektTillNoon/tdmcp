@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { isLoopbackHost } from "./network.js";
 
 const LLM_TIER_VALUES = ["standard", "safe", "creative"] as const;
 
@@ -100,17 +101,14 @@ export const ConfigSchema = z.object({
   /**
    * Raw Python escape-hatch tools (`execute_python_script`, `exec_node_method`,
    * `create_python_script`).
-   * Set to "off" to lock them out for restricted setups; on by default.
+   * Set to "on" only for trusted, operator-supervised sessions.
    */
-  rawPython: z.enum(["on", "off"]).default("on"),
+  rawPython: z.enum(["on", "off"]).default("off"),
   /**
-   * Tool exposure profile. `full` (default) registers every tool; `safe`
-   * additionally hides the destructive/raw-code tools (a superset of
-   * TDMCP_RAW_PYTHON=off) so an autonomous in-TD agent (e.g. via LOPs) gets a
-   * curated, non-destructive surface. Default `full` keeps existing clients
-   * unaffected.
+   * Tool exposure profile. `safe` hides destructive/raw-code tools by default;
+   * set `TDMCP_TOOL_PROFILE=full` for trusted, operator-supervised sessions.
    */
-  toolProfile: z.enum(["full", "safe"]).default("full"),
+  toolProfile: z.enum(["full", "safe"]).default("safe"),
   /**
    * Optional shared bearer token for the TD bridge. When set, the server sends it
    * as `Authorization: Bearer <token>` and the bridge requires a match. Leave unset
@@ -241,6 +239,19 @@ function pruneUndefined(obj: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
 }
 
+function envFlagEnabled(value: string | undefined): boolean {
+  return ["1", "true", "yes", "on"].includes((value ?? "").trim().toLowerCase());
+}
+
+function assertBridgeTokenDestination(config: LoadedTdmcpConfig, env: NodeJS.ProcessEnv): void {
+  if (!config.bridgeToken || isLoopbackHost(config.tdHost)) return;
+  if (envFlagEnabled(env.TDMCP_ALLOW_REMOTE_BRIDGE_TOKEN)) return;
+  throw new Error(
+    `Refusing to send TDMCP_BRIDGE_TOKEN to non-loopback TouchDesigner host "${config.tdHost}". ` +
+      "Set TDMCP_ALLOW_REMOTE_BRIDGE_TOKEN=1 only after verifying the destination is trusted.",
+  );
+}
+
 /** Candidate config-file paths in precedence order (first existing wins). */
 function configSearchPaths(env: NodeJS.ProcessEnv, cwd: string): string[] {
   const explicit = env.TDMCP_CONFIG_FILE?.trim();
@@ -326,7 +337,9 @@ export function loadConfig(
     ...pruneUndefined(envValues(env)),
     ...pruneUndefined(opts.overrides ?? {}),
   };
-  return ConfigSchema.parse(merged);
+  const parsed = ConfigSchema.parse(merged);
+  assertBridgeTokenDestination(parsed, env);
+  return parsed;
 }
 
 /** Sensitive keys redacted by {@link describeConfig} for safe printing/sharing. */

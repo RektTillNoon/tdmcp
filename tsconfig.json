@@ -20,6 +20,6 @@
     "noImplicitOverride": true,
     "types": ["node"]
   },
-  "include": ["src", "scripts", "tests", "training/showintent/src"],
+  "include": ["src", "scripts", "tests"],
   "exclude": ["node_modules", "dist"]
 }

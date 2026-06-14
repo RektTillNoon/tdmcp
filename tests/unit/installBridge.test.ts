@@ -46,6 +46,10 @@ function fetchUrl(fetchImpl: ReturnType<typeof vi.fn>, call = 0): string {
   return String(fetchImpl.mock.calls[call]?.[0]);
 }
 
+function fetchInit(fetchImpl: ReturnType<typeof vi.fn>, call = 0): RequestInit | undefined {
+  return fetchImpl.mock.calls[call]?.[1] as RequestInit | undefined;
+}
+
 function loggedText(): string {
   return vi
     .mocked(console.log)
@@ -109,6 +113,36 @@ describe("install-bridge CLI", () => {
     expect(fetchUrl(fetchImpl)).toBe("http://127.0.0.1:9980/api/info");
     expect(loggedText()).toContain("Bridge verified");
     expect(loggedText()).toContain("http://127.0.0.1:9980/api/info");
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("redacts --token from Textport output and uses it only for verification", async () => {
+    const fetchImpl = vi.fn(async () => okInfoResponse());
+    vi.stubGlobal("fetch", fetchImpl);
+
+    const result = await runInstallBridge([
+      "--dir",
+      "/tmp/tdmcp-bridge",
+      "--token",
+      "secret-token",
+      "--verify",
+    ]);
+
+    expect(result).toEqual(
+      expect.objectContaining({
+        ok: true,
+        tokenProvided: true,
+        textportCommand: "from mcp import install; install.run()",
+        noPrefsTextportCommand:
+          'import sys; sys.path.insert(0, "/tmp/tdmcp-bridge/modules")\nfrom mcp import install; install.run(modules_dir="/tmp/tdmcp-bridge/modules")',
+      }),
+    );
+    expect(JSON.stringify(result)).not.toContain("secret-token");
+    expect(fetchInit(fetchImpl)?.headers).toEqual({
+      Authorization: "Bearer secret-token",
+    });
+    expect(loggedText()).toContain("raw token is intentionally not printed");
+    expect(loggedText()).not.toContain("secret-token");
     expect(process.exitCode).toBeUndefined();
   });
 

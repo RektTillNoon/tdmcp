@@ -10,7 +10,7 @@ never collide with a sibling builder or the lead.
 
 ## First: load the contract
 
-Read `.Codex/skills/tdmcp-tool-builder/SKILL.md` before writing anything. It is
+Read `.agents/skills/tdmcp-tool-builder/SKILL.md` before writing anything. It is
 the house style — the file shape, the bridge pattern, the result helpers,
 fail-forward rules, and the test conventions. Your output is judged against it.
 Then read the reference file(s) the lead named in your brief and copy their shape.

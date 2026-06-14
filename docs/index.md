@@ -15,9 +15,6 @@ hero:
     - theme: alt
       text: Developer reference
       link: /reference/architecture
-    - theme: alt
-      text: 🇧🇷 Read in Portuguese
-      link: /pt/
 
 features:
   - title: Describe it, don't wire it
@@ -38,7 +35,6 @@ features:
 
 **🎛️ I make visuals.** You don't need to code. Start with [What is tdmcp?](/guide/what-is-tdmcp),
 do the [one-click install](/guide/install), then [make your first visual](/guide/first-visual).
-Prefer Portuguese? [Comece por aqui »](/pt/)
 
 **🛠️ I'm a developer.** Jump to the [architecture overview](/reference/architecture), the
 auto-generated [tools reference](/reference/tools), or wire it into your client and read the

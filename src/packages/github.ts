@@ -22,6 +22,14 @@ function isToxAsset(asset: GithubReleaseAsset): boolean {
   return asset.name.toLowerCase().endsWith(".tox");
 }
 
+function safeReleaseAssetName(asset: GithubReleaseAsset): string {
+  const name = asset.name.trim();
+  if (!name || name === "." || name === ".." || /[\\/]/.test(name)) {
+    throw new Error(`Unsafe GitHub release asset name: ${asset.name}`);
+  }
+  return name;
+}
+
 function filterAssetsByName(
   assets: GithubReleaseAsset[],
   assetFilter?: string,
@@ -101,9 +109,10 @@ export async function resolveGithubReleaseDownloadPlan(
   const assets = filterAssetsByName(release.assets ?? [], assetFilter);
   const zipAsset = findPreferredAsset(assets, isZipAsset, pattern);
   if (zipAsset) {
+    const archiveName = safeReleaseAssetName(zipAsset);
     return {
       ref: release.tag_name,
-      archiveName: zipAsset.name,
+      archiveName,
       kind: "zip",
       strategy: "github-release-asset",
       url: zipAsset.browser_download_url,
@@ -111,9 +120,10 @@ export async function resolveGithubReleaseDownloadPlan(
   }
   const toxAsset = findPreferredAsset(assets, isToxAsset, pattern);
   if (toxAsset) {
+    const archiveName = safeReleaseAssetName(toxAsset);
     return {
       ref: release.tag_name,
-      archiveName: toxAsset.name,
+      archiveName,
       kind: "file",
       strategy: "github-release-asset",
       url: toxAsset.browser_download_url,

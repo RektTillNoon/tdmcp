@@ -14,7 +14,6 @@ Read:
 - `docs/ROADMAP.md`
 - `README.md`
 - `docs/guide/prompt-cookbook.md`
-- `docs/pt/guide/prompt-cookbook.md`
 - `docs/reference/cli.md` if present
 - generated `docs/reference/tools.md` after `npm run docs:gen` or `npm run docs:build`
 - relevant `src/tools/**/index.ts`, `src/resources/**`, and `src/cli/**` files for newly mentioned capabilities
@@ -45,7 +44,7 @@ Write `_workspace/docs_release_audit.md` with:
    (`CHANGELOG`, code, CLI/resources, roadmap).
 3. **Docs coverage matrix**: each capability mapped to
    `ROADMAP`, `CHANGELOG`, `README`, `CLI reference`, `Tools reference`,
-   `Cookbook EN`, `Cookbook PT`.
+   `Cookbook`.
 4. **Recommended edits**: exact files/sections to update, with priority.
 5. **Open questions**: anything requiring human release judgment.
 

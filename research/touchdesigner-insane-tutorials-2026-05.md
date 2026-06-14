@@ -366,7 +366,7 @@ Format per item: **motivation · user story · technical design · MCP API · to
 - **Remaining gap → v0.6.0:** a portable/externalized **bundle** that collects external asset deps into one self-contained `.tox` (see `make_portable_tox`, BL-11). The reusable-component work that *complements* `manage_component` — exposing knobs + a Python class so a saved `.tox` is actually reusable — is **BL-03** (`add_custom_parameters` + `scaffold_extension`), the real v0.5.0 P0.
 
 ### BL-02 — body/pose tracking ✅ ALREADY SHIPPED (in-tree on `main`; not in the 0.4.0 CHANGELOG)
-- **Status:** **shipped — do not rebuild.** Body/pose tracking ships as `setup_body_tracking`, `create_pose_tracking`, `create_pose_skeleton`, `create_body_reactive` (in `src/tools/layer1/`, with `poseSource.ts`), plus recipes `mediapipe_body_dots` and `pose_skeleton_mediapipe` and a `docs/guide/body-tracking.md` guide (EN+PT). There is **no** `createBodyTracking.ts` — the original single-tool proposal here was superseded by that multi-tool design. The MediaPipe→WebSocket→CHOP approach (webcam-only, MIT plugin) is what landed.
+- **Status:** **shipped — do not rebuild.** Body/pose tracking ships as `setup_body_tracking`, `create_pose_tracking`, `create_pose_skeleton`, `create_body_reactive` (in `src/tools/layer1/`, with `poseSource.ts`), plus recipes `mediapipe_body_dots` and `pose_skeleton_mediapipe` and a `docs/guide/body-tracking.md` guide. There is **no** `createBodyTracking.ts` — the original single-tool proposal here was superseded by that multi-tool design. The MediaPipe→WebSocket→CHOP approach (webcam-only, MIT plugin) is what landed.
 - **Remaining (incremental, v0.5.0):** dedicated **hand/face** modes if not already covered; more reactive **recipes/templates** (skeleton → instancing / particle forces); a pure-**OSC** path (Pose2Art) as a sensor-free alternative; and **live webcam validation** (create→verify→preview + post-cook error check — mind the macOS camera-permission hang, so default to a synthetic source for zero-permission tests).
 
 ### BL-03 — `scaffold_extension` + `add_custom_parameters` (P0, M)
@@ -428,7 +428,7 @@ Every feature follows TDMCP's existing two-tier pattern:
 
 ## Documentation Plan
 
-- **New guide pages:** `components.md` (custom params + extension scaffolding + `manage_component` save/load), `body-tracking.md` (artist-friendly), `analyze-and-document.md`, `ai-bridges.md` (driving StreamDiffusion/ComfyUI), `show-control.md` (Link/MIDI/DMX/MQTT/NDI). Note the repo convention: PT translations under `docs/pt/` cover the artist guide plus selected reference pages (`reference/architecture`, `reference/environment`) and `privacy.md` — not every reference page is translated, so match the existing `docs/pt/` coverage rather than assuming reference/legal stay English-only.
+- **New guide pages:** `components.md` (custom params + extension scaffolding + `manage_component` save/load), `body-tracking.md` (artist-friendly), `analyze-and-document.md`, `ai-bridges.md` (driving StreamDiffusion/ComfyUI), `show-control.md` (Link/MIDI/DMX/MQTT/NDI). Current docs are English-only.
 - **Auto-generated:** `docs/reference/tools.md` regenerates from the registry on every docs build — never hand-edit.
 - **Recipes:** add entries to `docs/guide/recipes.md` for each new recipe JSON.
 - **README + prompt cookbook:** add the new "package a component", "track my body", "drive ComfyUI", "document my project" prompts.

@@ -12,11 +12,11 @@ description: >
 # tdmcp-docs-roadmap-update
 
 Updates the repo's documentation surfaces after feature waves or releases:
-`docs/ROADMAP.md`, high-level docs named by the audit, EN/PT prompt cookbooks,
+`docs/ROADMAP.md`, high-level docs named by the audit, prompt cookbook,
 and generated reference docs.
 
 **Execution mode:** sub-agents. This environment does not use `TeamCreate`;
-spawn the role agents defined in `.Codex/agents/` and coordinate them from the
+spawn the role agents defined in `.codex/agents/` and coordinate them from the
 main session.
 
 ## Phase 0: Context Check
@@ -41,7 +41,7 @@ Preserve unrelated local changes. Do not reset or revert user edits.
 Spawn `docs-release-auditor`:
 
 ```text
-Read .Codex/agents/docs-release-auditor.md and execute it.
+Read .codex/agents/docs-release-auditor.toml and execute it.
 Audit current local package, CHANGELOG, ROADMAP, README, cookbook docs,
 CLI/resource surfaces, generated docs, npm package version, GitHub releases, and
 tags. Write _workspace/docs_release_audit.md.
@@ -58,7 +58,7 @@ when their write sets are both needed:
 **Roadmap/docs editor**
 
 ```text
-Read .Codex/agents/roadmap-docs-editor.md and execute it.
+Read .codex/agents/roadmap-docs-editor.toml and execute it.
 Use _workspace/docs_release_audit.md. Update docs/ROADMAP.md and any high-level
 docs named by the audit. Do not edit generated docs or cookbook files. Write
 _workspace/roadmap_docs_update.md.
@@ -67,10 +67,10 @@ _workspace/roadmap_docs_update.md.
 **Cookbook sync**
 
 ```text
-Read .Codex/agents/docs-cookbook-sync.md and execute it.
+Read .codex/agents/docs-cookbook-sync.toml and execute it.
 Use _workspace/docs_release_audit.md and _workspace/roadmap_docs_update.md if it
-exists. Update docs/guide/prompt-cookbook.md and docs/pt/guide/prompt-cookbook.md
-for docs-worthy new features, keeping locales in parity. Write
+exists. Update docs/guide/prompt-cookbook.md
+for docs-worthy new features. Write
 _workspace/cookbook_sync_update.md.
 ```
 
@@ -90,8 +90,8 @@ git diff --check
 Then spawn `docs-roadmap-qa`:
 
 ```text
-Read .Codex/agents/docs-roadmap-qa.md and execute it.
-Use the release audit and writer summaries. Verify release claims, EN/PT parity,
+Read .codex/agents/docs-roadmap-qa.toml and execute it.
+Use the release audit and writer summaries. Verify release claims,
 generated docs behavior, VitePress media embeds, and command outcomes. Write
 _workspace/docs_roadmap_qa.md.
 ```
@@ -112,7 +112,7 @@ responsible writer.
 - Verify live release state before claiming a public version is current.
 - Keep public release, local `HEAD`, and planned backlog distinct.
 - Never hand-edit generated `docs/reference/tools.md`.
-- Keep EN/PT cookbook examples in parity.
+- Keep cookbook examples aligned with shipped capabilities.
 - Use `withBase('/examples/...')` for VitePress video embeds.
 - Treat missing media assets as description-only or explicit follow-up, not as
   silent broken links.
@@ -120,7 +120,7 @@ responsible writer.
 ## Test Scenarios
 
 **Normal flow:** a new release lands. Audit confirms package/npm/GitHub agree,
-roadmap is updated with shipped and remaining work, cookbook gets matching EN/PT
+roadmap is updated with shipped and remaining work, cookbook gets matching
 entries, `npm run docs:build`, `npm run validate:recipes`, and
 `git diff --check` pass.
 

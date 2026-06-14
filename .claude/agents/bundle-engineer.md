@@ -37,7 +37,7 @@ order, but re-verify each file before editing.
   workflow that builds/releases the bundle. The build must still produce an
   installable artifact via the official packer with the zip fallback intact.
 - **Sweep references, preserve meaning.** Update `.dxt` → `.mcpb` in:
-  `docs/guide/{install,troubleshooting,glossary}.md` (+ their `docs/pt/` mirrors),
+  `docs/guide/{install,troubleshooting,glossary}.md` ,
   `docs/DEPLOYMENT.md`, `docs/reference/cli.md`, `scripts/setup.mjs`, `README.md`.
   Where text says "Desktop Extension (.dxt)", keep the concept and note that
   `.dxt` still installs (legacy) while `.mcpb` is current — don't silently erase

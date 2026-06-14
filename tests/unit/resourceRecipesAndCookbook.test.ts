@@ -80,27 +80,17 @@ describe("recipe search resource helpers", () => {
 
 describe("cookbook resource helpers", () => {
   it("reads the English prompt cookbook as a compact MCP resource payload", () => {
-    const result = readCookbookResource("en");
+    const result = readCookbookResource();
 
-    expect(result.locale).toBe("en");
     expect(result.title.toLowerCase()).toContain("prompt cookbook");
     expect(result.text).toContain("tdmcp");
     expect(result.bytes).toBeGreaterThan(1000);
   });
 
-  it("reads the Portuguese prompt cookbook separately", () => {
-    const result = readCookbookResource("pt");
-
-    expect(result.locale).toBe("pt");
-    expect(result.title.toLowerCase()).toContain("prompt");
-    expect(result.text).toContain("tdmcp");
-  });
-
   it("returns an explanatory payload instead of throwing when the cookbook file is missing", () => {
-    const result = readCookbookResourceFromPath("pt", "/tmp/tdmcp-missing-cookbook.md");
+    const result = readCookbookResourceFromPath("/tmp/tdmcp-missing-cookbook.md");
 
-    expect(result.locale).toBe("pt");
-    expect(result.title).toBe("Livro de Receitas de Prompts");
+    expect(result.title).toBe("Prompt Cookbook");
     expect(result.bytes).toBe(0);
     expect(result.text).toBe("");
     expect(result.error).toContain("Could not read prompt cookbook");
@@ -122,7 +112,7 @@ describe("cookbook resource helpers", () => {
     writeFileSync(parentCookbook, "# Wrong Cookbook");
     writeFileSync(packageCookbook, "# Prompt Cookbook");
 
-    expect(cookbookPathFromModuleDir("en", moduleDir)).toBe(packageCookbook);
+    expect(cookbookPathFromModuleDir(moduleDir)).toBe(packageCookbook);
   });
 
   it("declares JSON mime types to match the returned cookbook payload", async () => {
@@ -154,10 +144,7 @@ describe("cookbook resource helpers", () => {
 
     registerCookbookResource(server as never, {} as never);
 
-    expect(calls.map((call) => call.metadata.mimeType)).toEqual([
-      "application/json",
-      "application/json",
-    ]);
+    expect(calls.map((call) => call.metadata.mimeType)).toEqual(["application/json"]);
     const result = await calls[0]?.handler(new URL("tdmcp://cookbook"));
     expect(result?.contents[0]?.mimeType).toBe("application/json");
   });

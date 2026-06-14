@@ -54,8 +54,17 @@ function captureExecScripts(): string[] {
 // called must point tox_path at a real on-disk .tox fixture.
 const TMP_DIR = mkdtempSync(join(tmpdir(), "tdmcp-depth-test-"));
 const FIXTURE_TOX = join(TMP_DIR, "TDDepthAnything.tox");
+const ORIGINAL_PACKAGES_HOME = process.env.TDMCP_PACKAGES_HOME;
+process.env.TDMCP_PACKAGES_HOME = TMP_DIR;
 writeFileSync(FIXTURE_TOX, "stub");
-afterAll(() => rmSync(TMP_DIR, { recursive: true, force: true }));
+afterAll(() => {
+  if (ORIGINAL_PACKAGES_HOME === undefined) {
+    delete process.env.TDMCP_PACKAGES_HOME;
+  } else {
+    process.env.TDMCP_PACKAGES_HOME = ORIGINAL_PACKAGES_HOME;
+  }
+  rmSync(TMP_DIR, { recursive: true, force: true });
+});
 
 function run(args: Partial<z.input<typeof createDepthFromTwoDSchema>> = {}) {
   return createDepthFromTwoDImpl(

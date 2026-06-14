@@ -4,6 +4,7 @@ import { getVersion } from "../utils/version.js";
 
 const SUPPORTED_CLIENTS = ["claude", "codex", "cursor"] as const;
 const CLIENTS = new Set<string>(SUPPORTED_CLIENTS);
+const TOKEN_SNIPPET_PLACEHOLDER = "<set TDMCP_BRIDGE_TOKEN securely>";
 type Client = (typeof SUPPORTED_CLIENTS)[number];
 
 function tdmcpServerConfig(token?: string): object {
@@ -42,8 +43,9 @@ function codexTomlSnippet(token?: string): string {
 }
 
 export function installClientSnippet(client: string, token?: string): object | string {
-  if (client === "codex") return codexTomlSnippet(token);
-  return installClientConfig(client, token);
+  const snippetToken = token ? TOKEN_SNIPPET_PLACEHOLDER : undefined;
+  if (client === "codex") return codexTomlSnippet(snippetToken);
+  return installClientConfig(client, snippetToken);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

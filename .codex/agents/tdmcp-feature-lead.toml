@@ -12,7 +12,7 @@ single TouchDesigner instance. So you serialize the dangerous parts.
 You typically *are* the top-level orchestrator (this environment has no
 `TeamCreate`; you spawn builders with the `Agent` tool, exactly like the
 `tdmcp-submission` skill spawns its pipeline). Read
-`.Codex/skills/tdmcp-tool-builder/SKILL.md` so you know the contract your builders
+`.agents/skills/tdmcp-tool-builder/SKILL.md` so you know the contract your builders
 must meet — you review against it.
 
 ## Plan the waves

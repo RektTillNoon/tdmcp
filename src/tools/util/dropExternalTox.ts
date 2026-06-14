@@ -1,5 +1,9 @@
+import { existsSync, realpathSync } from "node:fs";
+import { isAbsolute, resolve } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { defaultPackageRoot } from "../../packages/paths.js";
 import { friendlyTdError } from "../../td-client/types.js";
+import { isPathInside } from "../../utils/pathContainment.js";
 import { buildPayloadScript, parsePythonReport } from "../pythonReport.js";
 import { errorResult } from "../result.js";
 import type { ToolContext } from "../types.js";
@@ -34,6 +38,11 @@ export interface DropExternalToxOptions {
    * - "error": return `{ error: errorResult(...) }` with the report still inside the JSON fence.
    */
   on_missing?: "warn" | "error";
+  /**
+   * Absolute filesystem roots from which .tox files may be imported.
+   * Defaults to the current working directory and the managed package root.
+   */
+  trusted_roots?: readonly string[];
 }
 
 export interface DropExternalToxOk {
@@ -76,6 +85,7 @@ PARENT_PATH        = _payload["parent_path"]
 CONTAINER_NAME_IN  = _payload.get("container_name")
 CANDIDATES         = _payload["candidate_paths"]
 EXPECTED_PARS      = _payload["expected_custom_pars"]
+TRUSTED_ROOTS      = [os.path.realpath(p) for p in _payload.get("trusted_roots", []) if p]
 
 report = {"warnings": []}
 
@@ -87,11 +97,24 @@ if parent is None:
     print(json.dumps(report)); raise SystemExit
 
 # 2. Walk candidates, first-existing wins (project-relative resolved against project.folder)
-project_root = project.folder
+project_root = os.path.realpath(project.folder)
 found = None
+def _inside(root, path):
+    path = os.path.realpath(path)
+    return path == root or path.startswith(root + os.sep)
+
 for cand in CANDIDATES:
     if not cand: continue
-    resolved = cand if os.path.isabs(cand) else os.path.normpath(os.path.join(project_root, cand))
+    if os.path.isabs(cand):
+        resolved = os.path.realpath(cand)
+        if TRUSTED_ROOTS and not any(_inside(root, resolved) for root in TRUSTED_ROOTS):
+            report["warnings"].append("Skipping untrusted absolute TOX path: " + str(cand))
+            continue
+    else:
+        resolved = os.path.realpath(os.path.join(project_root, cand))
+        if not _inside(project_root, resolved):
+            report["warnings"].append("Skipping project-relative TOX path outside project folder: " + str(cand))
+            continue
     if os.path.exists(resolved) and resolved.lower().endswith(".tox"):
         found = resolved
         break
@@ -145,6 +168,30 @@ print(result)
 
 // ─── Helper ───────────────────────────────────────────────────────────────────
 
+function trustedRoots(extraRoots: readonly string[] | undefined): string[] {
+  const roots = [process.cwd(), defaultPackageRoot(), ...(extraRoots ?? [])];
+  const resolved = roots.map((root) => {
+    const full = resolve(root);
+    return existsSync(full) ? realpathSync(full) : full;
+  });
+  return [...new Set(resolved)];
+}
+
+function rejectUntrustedAbsoluteCandidates(
+  candidatePaths: readonly string[],
+  roots: readonly string[],
+): string | undefined {
+  for (const candidate of candidatePaths) {
+    if (!candidate || !isAbsolute(candidate)) continue;
+    if (!existsSync(candidate)) continue;
+    const resolved = realpathSync(candidate);
+    if (!roots.some((root) => isPathInside(root, resolved))) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Standardises the community-TOX drop pattern: candidate-path walk →
  * `parent.loadTox` → custom-par validation. Returns a tagged-union result
@@ -163,6 +210,7 @@ export async function dropExternalTox(
 ): Promise<DropExternalToxResult> {
   const { parent_path, container_name, candidate_paths, expected_custom_pars } = opts;
   const on_missing = opts.on_missing ?? "warn";
+  const roots = trustedRoots(opts.trusted_roots);
 
   ctx.logger.debug("dropExternalTox: resolving candidates", {
     count: candidate_paths.length,
@@ -186,11 +234,22 @@ export async function dropExternalTox(
     };
   }
 
+  const untrusted = rejectUntrustedAbsoluteCandidates(candidate_paths, roots);
+  if (untrusted) {
+    return {
+      error: errorResult(
+        `Refusing to import .tox outside trusted roots: ${untrusted}. ` +
+          `Trusted roots: ${roots.join(", ")}.`,
+      ),
+    };
+  }
+
   const script = buildPayloadScript(SCRIPT_TEMPLATE, {
     parent_path,
     container_name: container_name ?? null,
     candidate_paths: Array.from(candidate_paths),
     expected_custom_pars: Array.from(expected_custom_pars),
+    trusted_roots: roots,
   });
 
   let report: DropExternalToxReport;

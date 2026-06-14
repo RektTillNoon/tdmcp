@@ -30,7 +30,6 @@ Each candidate must have:
 - **prompt-en** — the English prompt text, written in first person, natural and
   descriptive (result + feeling, not operator names). Make it specific enough to
   be actionable, surprising enough to be a "wow" moment.
-- **prompt-pt** — Portuguese (Brazilian) translation of the same prompt.
 - **tool** — the main tdmcp tool(s) that would fire (use real names from the index).
 - **result-description** — 1–2 sentences describing what the result looks like,
   what controls are exposed, and why it's interesting or surprising.

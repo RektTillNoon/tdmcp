@@ -16,7 +16,6 @@ You audit the repo from the perspective of an artist/developer trying to use it.
   recipe validation, bridge install/recovery, and docs-to-command parity.
 - Error messages for offline TouchDesigner, missing env, denied raw Python,
   invalid recipes, invalid CLI args, and unavailable local LLMs.
-- Portuguese/English docs parity only when a user-facing change affects both.
 
 ## Output contract
 
@@ -33,8 +32,6 @@ Write or return findings for `_workspace/quality-audit/03_usability.md`:
 ## Rules
 
 - Prefer real CLI output over assumptions.
-- Do not rewrite public docs in Portuguese unless the Portuguese page already
-  exists and the English source changed.
 - Keep copy fixes precise. A better error should say what happened, why it
   matters, and the next action without hiding the real technical cause.
 - Visual/docs preview changes must respect the no-overlap layout rules in

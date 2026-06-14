@@ -15,33 +15,6 @@ top-5 quick wins, POP combos, the generative-AI bridge wave (including the
 **28 new tools**, all live-verified against TD 099 build 2025.32820 /
 bridge 0.6.1.
 
-### Added — Hermes AI party POC
-- **`tdmcp-agent ai-party`** — dry-runs a Telegram/Hermes-style show-control
-  message through the existing AI Show Director policy runtime without creating
-  a TouchDesigner context or touching hardware.
-- **`tdmcp-agent ai-party telegram-once`** — processes one Telegram Bot API
-  long-poll batch (`getUpdates` with message/callback updates), maps messages to
-  bounded `ShowIntent`s, and replies with `sendMessage` status plus inline
-  approve/deny buttons for queued effects.
-- **`aiPartyGateway` / `telegramShowGateway` automation modules** — deterministic
-  Hermes fallback parsing, raw Hermes candidate validation, audience/operator
-  ACLs, malformed-output blocking, approval queue handoff, and Telegram reply
-  formatting for the AI-controlled-party POC.
-
-### Added — Live Nervous System AI Party rehearsal POC
-
-- **`src/automation/aiPartyLive/`** — local dashboard/backend for the AI Party
-  rehearsal loop: operator text, optional Ollama parsing, deterministic fallback
-  parsing, policy decisions, approval queue, JSONL audit log, WebSocket
-  dashboard snapshots, panic-safe handling and TouchDesigner health/preview
-  endpoints.
-- **`npm run ai-party:dev` / `dry` / `td-build` / `test` / `telegram`** — run the
-  local dashboard, deterministic rehearsal smoke, optional TD demo-network
-  builder, focused POC test suite and allowlisted Telegram long-poll path.
-- **Simulation-first hardware boundary** — physical effects stay simulated by
-  default; the TD builder creates `sim_dmx_table` and `dmx_out_disabled`, not a
-  venue-ready DMX output.
-
 ### Changed — Package distribution
 - **npm package publishing** — `@dpantani/tdmcp` remains the public npm package
   identity for `0.9.0`, with explicit public scoped publishing. Runtime version
@@ -233,15 +206,6 @@ All 28 features were live-cooked against TD 099 build 2025.32820 /
 bridge 0.6.1 at release time. Offline gates: typecheck + build +
 biome + vitest (3946 pass) + validate:recipes (32) + test:bridge
 (196).
-
-### Added
-
-- **AI-Controlled Party producer POC runner** — `tdmcp-agent ai-party-poc`
-  runs the closed-rehearsal proof in dry-run/simulated mode: text/transcript
-  fan-in, `ShowIntent` policy decisions, approval queue state, audit log,
-  optional auto-approval into simulated effect events, and zero hardware plans.
-  Fixtures live under `tests/fixtures/show-director/` and are pinned by
-  `tests/unit/showDirectorFixtures.test.ts`.
 
 ## [0.8.3] - 2026-06-03
 
@@ -544,17 +508,13 @@ QA report `_workspace/04_qa_wave12.md` — all four PR gates green (typecheck, b
 ### Changed
 
 - `KnowledgeBase.searchOperators` caches per-operator search haystacks, the
-  cookbook resource caches successful EN/PT reads, and the server defers the
+  cookbook resource caches successful English reads, and the server defers the
   synchronous warmup log so transports can begin accepting connections sooner.
 
 ## [0.8.0] - 2026-06-02
 
 ### Added
 
-- **AI Show Director (dry-run policy layer):** an MCP-level policy wrapper that
-  evaluates show-directing tool calls in dry-run mode before execution, returning
-  the planned action + rationale so artists can preview an AI-driven set without
-  the bridge touching the network. Backed by `tests/unit/showDirector.test.ts`.
 - **Top-level CLI completion/package parity:** `tdmcp completion <bash|zsh|fish>` now
   prints a static completion snippet for the primary binary, including the
   package-manager shortcuts (`search`, `list`, `info`, `install`, `uninstall`,
@@ -661,7 +621,7 @@ Tool registry: 270 → 278 (eight new tools above).
 
 ### Changed
 
-- Prompt cookbook expanded with additional visual examples (EN + PT) covering
+- Prompt cookbook expanded with additional visual examples (English) covering
   tools shipped post-0.7.1, keeping `tdmcp://cookbook` aligned with the live
   registry.
 
@@ -687,7 +647,7 @@ Tool registry: 270 → 278 (eight new tools above).
 - **MCP resources:** `tdmcp://prompts` is now generated from the real prompt
   registry (removing manual drift), `tdmcp://recipes/search/{query}` searches the
   recipe catalog, and `tdmcp://cookbook` plus `tdmcp://cookbook/{en|pt}` expose
-  the prompt cookbook as an MCP resource. The npm package now includes the EN/PT
+  the prompt cookbook as an MCP resource. The npm package now includes the English
   cookbook Markdown needed by that resource.
 - **Local copilot knobs:** `TDMCP_LLM_TIER`, `TDMCP_LLM_MAX_STEPS`, and
   `TDMCP_LLM_TEMPERATURE` configure the default chat tier, model/tool-loop step
@@ -1416,7 +1376,7 @@ session is still required.
   Client. Point the LOPs `command` at it; it injects the hardened env
   (`TDMCP_RAW_PYTHON=off`, `TDMCP_TOOL_PROFILE=safe`) then execs `dist/index.js`, since
   LOPs' `servers_config.json` has no documented `env` field.
-- **LOPs integration guide** (EN + PT) — setup, the hardened `servers_config.json` snippet,
+- **LOPs integration guide** (English) — setup, the hardened `servers_config.json` snippet,
   the TD → tdmcp → bridge → TD architecture, and an explicit callout that this does **not**
   replace the local `tdmcp chat` copilot. Plus reference docs for the new env var and the
   in-TD topology.
@@ -1609,7 +1569,7 @@ Extension path). No runtime/tool behaviour changes.
 
 ### Added
 
-- **Privacy policy** page (EN + PT) at `/privacy`, documenting that tdmcp runs
+- **Privacy policy** page (English) at `/privacy`, documenting that tdmcp runs
   entirely locally, collects no data, and has no telemetry — required for the
   Connectors Directory submission.
 

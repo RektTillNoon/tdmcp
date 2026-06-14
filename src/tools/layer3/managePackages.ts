@@ -21,6 +21,10 @@ export const managePackagesSchema = z.object({
     .boolean()
     .default(true)
     .describe("For action='install', plan safely without downloading or mutating by default."),
+  import_live: z
+    .boolean()
+    .default(false)
+    .describe("For action='install', explicitly import staged .tox content into TouchDesigner."),
   project_path: z
     .string()
     .default("/project1")
@@ -99,15 +103,17 @@ export async function managePackagesImpl(ctx: ToolContext, args: ManagePackagesA
         yes: args.yes,
         allowPythonDeps: args.allow_python_deps,
         allowExternal: args.allow_external,
-        bridge: args.dry_run
-          ? { mode: "offline" }
-          : {
-              mode: "client",
-              getInfo: () => ctx.client.getInfo(),
-              executePythonScript: (script, returnOutput) =>
-                ctx.client.executePythonScript(script, returnOutput),
-              getNodeErrors: (path) => ctx.client.getNodeErrors(path),
-            },
+        importLive: args.import_live,
+        bridge:
+          args.dry_run || !args.import_live
+            ? { mode: "offline" }
+            : {
+                mode: "client",
+                getInfo: () => ctx.client.getInfo(),
+                executePythonScript: (script, returnOutput) =>
+                  ctx.client.executePythonScript(script, returnOutput),
+                getNodeErrors: (path) => ctx.client.getNodeErrors(path),
+              },
       });
       return structuredResult(`${report.package.displayName}: ${report.status}.`, { report });
     }

@@ -1,8 +1,8 @@
-"""Param-mode + DAT-text endpoints — survive TDMCP_BRIDGE_ALLOW_EXEC=0.
+"""Param-mode + DAT-text endpoint helpers.
 
-Promote reactive authoring (parameter mode / expression / bind / constant) and
-whole-text DAT editing off `/api/exec` so they keep working when arbitrary code
-execution is disabled in TouchDesigner.
+The HTTP router decides which writes are code-bearing. Constant parameter writes
+can survive an exec-disabled bridge; expression/bind modes and DAT text writes
+are gated there because they can alter executable TouchDesigner project state.
 
 Pure module of top-level functions taking primitives. `op` is bound from `td`
 at import time (mirroring mcp/services/api_service.py) so the module imports

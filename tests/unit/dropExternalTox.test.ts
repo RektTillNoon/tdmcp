@@ -93,6 +93,7 @@ describe("dropExternalTox", () => {
       parent_path: "/project1",
       candidate_paths: [FIXTURE_TOX, "/fallback/MediaPipe.tox"],
       expected_custom_pars: ["Active", "Maxhands"],
+      trusted_roots: [TMP_DIR],
     });
 
     expect("ok" in result).toBe(true);
@@ -171,6 +172,7 @@ describe("dropExternalTox", () => {
       parent_path: "/project1",
       candidate_paths: [FIXTURE_TOX],
       expected_custom_pars: ["Active", "Maxhands"],
+      trusted_roots: [TMP_DIR],
       // on_missing defaults to "warn"
     });
 
@@ -201,6 +203,7 @@ describe("dropExternalTox", () => {
       candidate_paths: [FIXTURE_TOX],
       expected_custom_pars: ["Active", "Maxhands"],
       on_missing: "error",
+      trusted_roots: [TMP_DIR],
     });
 
     expect("error" in result).toBe(true);
@@ -223,6 +226,7 @@ describe("dropExternalTox", () => {
       parent_path: "/project99",
       candidate_paths: [FIXTURE_TOX],
       expected_custom_pars: [],
+      trusted_roots: [TMP_DIR],
     });
 
     expect("error" in result).toBe(true);
@@ -246,6 +250,7 @@ describe("dropExternalTox", () => {
       parent_path: "/project1",
       candidate_paths: [FIXTURE_TOX],
       expected_custom_pars: [],
+      trusted_roots: [TMP_DIR],
     });
 
     expect("error" in result).toBe(true);
@@ -255,5 +260,28 @@ describe("dropExternalTox", () => {
     // Friendly error message — at minimum a non-empty string
     expect(typeof text).toBe("string");
     expect(text.length).toBeGreaterThan(0);
+  });
+
+  it("rejects existing absolute TOX paths outside trusted roots before the bridge call", async () => {
+    let execCalled = false;
+    server.use(
+      http.post(`${TD_BASE}/api/exec`, async () => {
+        execCalled = true;
+        return HttpResponse.json({ ok: true, data: { result: null, stdout: "" } });
+      }),
+    );
+
+    const { ctx } = makeCtx();
+    const result = await dropExternalTox(ctx, {
+      parent_path: "/project1",
+      candidate_paths: [FIXTURE_TOX],
+      expected_custom_pars: [],
+      trusted_roots: [join(TMP_DIR, "other-root")],
+    });
+
+    expect(execCalled).toBe(false);
+    expect("error" in result).toBe(true);
+    if (!("error" in result)) return;
+    expect(textOf(result.error)).toContain("Refusing to import .tox outside trusted roots");
   });
 });

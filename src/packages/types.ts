@@ -210,6 +210,7 @@ export interface PackageManagerOptions {
   yes?: boolean;
   allowPythonDeps?: boolean;
   allowExternal?: boolean;
+  importLive?: boolean;
   downloader?: (url: string, filePath: string) => Promise<void>;
   extractor?: (archivePath: string, destDir: string) => Promise<void>;
   fetchImpl?: typeof fetch;

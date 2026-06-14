@@ -190,6 +190,42 @@ describe("auth token", () => {
     expect(t.ok).toBe(false);
     if (!t.ok) expect(t.error.kind).toBe("auth");
   });
+
+  it("refuses to send a bearer token to non-loopback targets by default", async () => {
+    const errStream = makeStream();
+    const code = await runRemoteFanout(
+      argv({ targets: "192.0.2.10:3939", tool: "manage_cue", token: "mysecret", format: "json" }),
+      { stdout: makeStream().stream, stderr: errStream.stream, env: {} },
+    );
+
+    expect(code).toBe(1);
+    expect(errStream.output()).toContain("Refusing to send a bearer token");
+    expect(errStream.output()).toContain("192.0.2.10:3939");
+  });
+
+  it("allows remote token fanout only with an explicit flag", async () => {
+    let receivedAuth: string | null = null;
+    server.use(
+      http.post("http://192.0.2.10:3939/mcp", ({ request }) => {
+        receivedAuth = request.headers.get("authorization");
+        return jsonRpcOk({ content: [] });
+      }),
+    );
+
+    const code = await runRemoteFanout(
+      argv({
+        targets: "192.0.2.10:3939",
+        tool: "manage_cue",
+        token: "mysecret",
+        "allow-remote-token": true,
+        format: "json",
+      }),
+      { stdout: makeStream().stream, stderr: makeStream().stream, env: {} },
+    );
+
+    expect(code).toBe(0);
+    expect(receivedAuth).toBe("Bearer mysecret");
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -111,10 +111,6 @@ tdmcp-agent watch-build           # watch src/ + td/, rebuild, py_compile + relo
 tdmcp-agent watch-build --no-reload-bridge  # build-only watcher
 tdmcp-agent watch --pretty --heartbeat-ms 5000
 tdmcp-agent watch --on beat --exec './cue-next.sh' --debounce-ms 250
-tdmcp-agent show-director --params '{"intent":{"type":"request_cue","cue":"band_intro","preapproved":true}}'
-tdmcp-agent ai-party-poc
-tdmcp-agent ai-party-poc --params '{"auto_approve_effects":true,"operator":"front-of-house"}'
-tdmcp-agent ai-party --params '{"message":{"text":"/fog 3s light","chat_role":"operator","user_role":"foh"}}'
 ```
 
 Output format is `--output json` (default) / `ndjson` / `text` / `table` /
@@ -133,50 +129,6 @@ Global `--no-color` is forwarded into run-file steps, and an individual step can
 set `"no_color": true` when a generated plan needs script-compatible output.
 For agent clients, `tdmcp://commands` exposes the same command catalog as an MCP
 resource.
-
-`tdmcp-agent show-director` is a dry-run only AI Show Director policy surface. It
-validates a `ShowIntent`, returns `allow`, `require_approval` or `block`, and
-emits updated approval/audit state as JSON. It never connects to TouchDesigner or
-hardware; use it to gate future voice/OpenClaw/dashboard integrations before any
-cue or effect is mapped to real execution.
-
-`tdmcp-agent ai-party-poc` runs the producer rehearsal package for the
-[AI-Controlled Party](/guide/ai-controlled-party) concept. With no params it uses
-the built-in seven-moment demo; with custom `events` it accepts operator text,
-voice transcripts, audio-section markers, dashboard approval actions or scripted
-`ShowIntent`s. The output is a dry-run JSON envelope with policy decisions,
-approval queue state, an audit log summary and simulated effect events. It does
-not build a TouchDesigner context and never emits a live hardware plan.
-
-`tdmcp-agent ai-party` is the Hermes/Telegram POC wrapper around that policy
-surface. It accepts a Telegram-style message, validates an optional raw Hermes
-candidate or uses a deterministic fallback parser, then returns the dry-run
-decision, plan, approval state and Telegram reply text. `tdmcp-agent ai-party
-telegram-once` runs one Telegram Bot API long-poll batch and sends replies with
-`sendMessage`; it is still policy-only and does not create a TouchDesigner
-context.
-
-The ShowIntent local-model improvement harness lives under
-`training/showintent/`. It evaluates an Ollama model against locked
-operator/Telegram cases before any optional fine-tuning:
-
-```bash
-tdmcp-agent ai-party llm-setup
-tdmcp-agent ai-party --llm --params '{"message":{"text":"deixa mais premium","chat_role":"operator","user_role":"foh"}}'
-OLLAMA_MODEL=qwen2.5:3b npm run ai-party:llm-baseline
-npm run ai-party:llm-generate-data
-npm run ai-party:llm-import-curated
-```
-
-The harness trains the model only to emit valid `ShowIntent` JSON. It does not
-replace `ShowIntentSchema`, `EffectPolicySchema` or `showDirectorRuntime`, and it
-does not teach raw DMX, raw Python or direct hardware control.
-
-`tdmcp-agent ai-party --llm` calls local Ollama through `/api/chat`, validates
-the returned ShowIntent JSON, then sends it through the same dry-run policy
-gateway. If the model returns malformed output, the request is blocked. The
-general `tdmcp chat` copilot still uses the normal chat model; the AI Party model
-is ShowIntent-only and should not become the default copilot model.
 
 ## Local copilot (`tdmcp chat`)
 
@@ -270,15 +222,6 @@ Setup flags: `--token-stdin`, `--chat-id <id>`, `--user-id <id>`,
 | `npm run typecheck` / `npm run lint` | TypeScript / Biome. |
 | `npm run smoke:live` | End-to-end test against a running TD. |
 | `npm run validate:recipes` | Validate every recipe JSON. |
-| `npm run ai-party:dev` | Start the Live Nervous System AI Party dashboard/backend, normally on `http://127.0.0.1:8787/`. |
-| `npm run ai-party:dry` | Run the deterministic AI Party rehearsal smoke without external services. |
-| `npm run ai-party:td-build` | Build the optional `/project1/ai_party_poc` TouchDesigner preview network through the bridge. |
-| `npm run ai-party:test` | Run the focused AI Party live POC, Show Director, gateway and producer-runner tests. |
-| `npm run ai-party:telegram` | Start the local AI Party dashboard/backend with Telegram long polling enabled. |
-| `npm run ai-party:llm-eval` | Run the ShowIntent eval cases against `OLLAMA_BASE_URL` / `OLLAMA_MODEL`. |
-| `npm run ai-party:llm-baseline` | Save a timestamped ShowIntent local-LLM baseline report and failure JSONL. |
-| `npm run ai-party:llm-generate-data` | Generate deterministic ShowIntent training JSONL and train/validation splits. |
-| `npm run ai-party:llm-import-curated` | Convert approved curation CSV rows into validated training JSONL. |
 | `npm run import:bottobot` | (Re)build the embedded knowledge base — only needed to refresh it. |
 | `npm run build:mcpb` | Package a Claude Desktop `.mcpb` extension (formerly `.dxt`; see [Deployment](/deployment)). |
 | `npm run docs:dev` / `docs:build` | Run / build this documentation site (regenerates the [Tools reference](/reference/tools) first). |

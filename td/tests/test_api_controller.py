@@ -74,19 +74,31 @@ class ExecGateTests(unittest.TestCase):
         _clear_exec_env()
         _clear_token_env()
 
-    def test_allowed_by_default(self):
+    def test_disabled_by_default(self):
         _clear_exec_env()
-        self.assertTrue(ac._exec_allowed())
+        self.assertFalse(ac._exec_allowed())
+
+    def test_requires_token_even_when_enabled(self):
+        os.environ["TDMCP_BRIDGE_ALLOW_EXEC"] = "1"
+        _clear_token_env()
+        self.assertFalse(ac._exec_allowed())
+
+    def test_enabled_with_token_and_explicit_flag(self):
+        os.environ["TDMCP_BRIDGE_TOKEN"] = "s3cret"
+        for value in ("1", "true", "yes", "on"):
+            os.environ["TDMCP_BRIDGE_ALLOW_EXEC"] = value
+            self.assertTrue(ac._exec_allowed(), value)
 
     def test_disabled_values(self):
         for value in ("0", "false", "FALSE", "no", "off", " Off "):
             os.environ["TDMCP_BRIDGE_ALLOW_EXEC"] = value
             self.assertFalse(ac._exec_allowed(), value)
 
-    def test_enabled_values(self):
-        for value in ("1", "true", "yes", "on", "", "anything"):
+    def test_non_enabled_values(self):
+        os.environ["TDMCP_BRIDGE_TOKEN"] = "s3cret"
+        for value in ("", "anything"):
             os.environ["TDMCP_BRIDGE_ALLOW_EXEC"] = value
-            self.assertTrue(ac._exec_allowed(), value)
+            self.assertFalse(ac._exec_allowed(), value)
 
     def test_route_blocks_exec_when_disabled(self):
         os.environ["TDMCP_BRIDGE_ALLOW_EXEC"] = "0"
@@ -104,6 +116,8 @@ class RoutingTests(unittest.TestCase):
 
     def setUp(self):
         _clear_exec_env()
+        os.environ["TDMCP_BRIDGE_TOKEN"] = "s3cret"
+        os.environ["TDMCP_BRIDGE_ALLOW_EXEC"] = "1"
         self._saved = {
             "api": ac.api_service,
             "batch": ac.batch_service,
@@ -120,6 +134,8 @@ class RoutingTests(unittest.TestCase):
         ac.batch_service = self._saved["batch"]
         ac.analysis_service = self._saved["analysis"]
         ac.preview_service = self._saved["preview"]
+        _clear_exec_env()
+        _clear_token_env()
 
     def test_get_info(self):
         ac._route("GET", "/api/info", {}, {})
@@ -356,7 +372,7 @@ class HandleTests(unittest.TestCase):
             {"method": "POST", "uri": "/api/exec", "data": '{"script": "1"}'}, self._resp()
         )
         self.assertEqual(resp["statusCode"], 403)
-        self.assertIn("disabled", resp["data"])
+        self.assertIn("requires TDMCP_BRIDGE_ALLOW_EXEC=1", resp["data"])
 
     def test_missing_required_field_surfaces_as_400_with_name(self):
         # A POST with valid JSON but a missing field gets a descriptive 400,
@@ -402,6 +418,7 @@ class StructuredEndpointTests(unittest.TestCase):
         ac.project_analysis_service = self._saved["project_analysis"]
         ac.custom_params_service = self._saved["custom_params"]
         _clear_exec_env()
+        _clear_token_env()
 
     def test_connect_dispatches_with_exec_disabled(self):
         ac._route(
@@ -518,7 +535,40 @@ class StructuredEndpointTests(unittest.TestCase):
             "/project1/noise1", ["tx", "ty"], False
         )
 
-    def test_param_mode_patch_dispatches_with_exec_disabled(self):
+    def test_param_mode_constant_dispatches_with_exec_disabled(self):
+        ac._route(
+            "PATCH",
+            "/api/nodes/project1/noise1/params/tx/mode",
+            {},
+            {"mode": "constant", "value": 0.5},
+        )
+        ac.param_text_service.set_param_mode.assert_called_once_with(
+            "/project1/noise1", "tx", "constant", None, 0.5
+        )
+
+    def test_param_mode_expression_is_blocked_with_exec_disabled(self):
+        with self.assertRaises(PermissionError):
+            ac._route(
+                "PATCH",
+                "/api/nodes/project1/noise1/params/tx/mode",
+                {},
+                {"mode": "expression", "expr": "absTime.seconds"},
+            )
+        ac.param_text_service.set_param_mode.assert_not_called()
+
+    def test_param_mode_bind_is_blocked_with_exec_disabled(self):
+        with self.assertRaises(PermissionError):
+            ac._route(
+                "PATCH",
+                "/api/nodes/project1/noise1/params/tx/mode",
+                {},
+                {"mode": "bind", "expr": "parent().par.X"},
+            )
+        ac.param_text_service.set_param_mode.assert_not_called()
+
+    def test_param_mode_expression_dispatches_when_exec_enabled_and_token_set(self):
+        os.environ["TDMCP_BRIDGE_TOKEN"] = "s3cret"
+        os.environ["TDMCP_BRIDGE_ALLOW_EXEC"] = "1"
         ac._route(
             "PATCH",
             "/api/nodes/project1/noise1/params/tx/mode",
@@ -534,7 +584,14 @@ class StructuredEndpointTests(unittest.TestCase):
         ac._route("GET", "/api/nodes/project1/text1/text", {}, {})
         ac.param_text_service.get_dat_text.assert_called_once_with("/project1/text1")
 
-    def test_dat_text_put_dispatches_with_exec_disabled(self):
+    def test_dat_text_put_is_blocked_with_exec_disabled(self):
+        with self.assertRaises(PermissionError):
+            ac._route("PUT", "/api/nodes/project1/text1/text", {}, {"text": "hello"})
+        ac.param_text_service.put_dat_text.assert_not_called()
+
+    def test_dat_text_put_dispatches_when_exec_enabled_and_token_set(self):
+        os.environ["TDMCP_BRIDGE_TOKEN"] = "s3cret"
+        os.environ["TDMCP_BRIDGE_ALLOW_EXEC"] = "1"
         ac._route("PUT", "/api/nodes/project1/text1/text", {}, {"text": "hello"})
         ac.param_text_service.put_dat_text.assert_called_once_with("/project1/text1", "hello")
 

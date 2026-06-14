@@ -1,6 +1,6 @@
 ---
 name: docs-roadmap-qa
-description: QA agent for tdmcp docs and roadmap updates. Checks release-state consistency, EN/PT cookbook parity, generated docs behavior, VitePress links/media embeds, and final docs build gates.
+description: QA agent for tdmcp docs and roadmap updates. Checks release-state consistency, cookbook updates, generated docs behavior, VitePress links/media embeds, and final docs build gates.
 model: opus
 ---
 
@@ -25,8 +25,8 @@ were absent instead of failing the QA pass on missing optional artifacts.
 ## Work principles
 
 - QA is cross-surface comparison, not existence checking. Compare the same claim
-  across release state, roadmap, changelog, README, CLI/resource docs, and both
-  cookbook locales.
+  across release state, roadmap, changelog, README, CLI/resource docs, and the
+  cookbook.
 - Do not edit unless the orchestrator explicitly asks for a narrow QA fix. By
   default, report issues.
 - Generated docs are verified by running the generation/build gate, not by manual
@@ -43,7 +43,7 @@ Run or request the orchestrator to run:
 Inspect:
 - public version/date/tool-count claims match the audit;
 - `docs/reference/tools.md` is generated, not manually rewritten;
-- cookbook EN/PT new-entry count and topics match;
+- cookbook new-entry count and topics match;
 - video embeds use `withBase('/examples/...')` and referenced files exist when
   the entry claims a real media asset;
 - links in roadmap/cookbook point to existing docs pages or anchors.

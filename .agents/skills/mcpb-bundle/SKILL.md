@@ -39,7 +39,7 @@ modern MCPB key (not the legacy `dxt_version`), so the manifest is largely corre
    old name (grep first); otherwise replace it cleanly — no compatibility cruft.
    Check the `version` script too (it stages `dxt/manifest.json`).
 4. **Reference sweep** — change user-facing `.dxt` → `.mcpb` in:
-   `docs/guide/{install,troubleshooting,glossary}.md` + their `docs/pt/` mirrors,
+   `docs/guide/{install,troubleshooting,glossary}.md`,
    `docs/DEPLOYMENT.md`, `docs/reference/cli.md`, `scripts/setup.mjs`,
    `README.md`. Also grep `.github/` for any release workflow that builds or
    uploads `tdmcp.dxt` / runs `build:dxt`.

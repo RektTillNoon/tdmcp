@@ -2759,70 +2759,6 @@ function watchBuildHotReloadFrame(t) {
   return buf;
 }
 
-const showDirectorColors = [
-  [57, 232, 190],
-  [255, 214, 86],
-  [255, 86, 134],
-];
-
-function showDirectorCardX(index) {
-  return 50 + index * 134;
-}
-
-function drawShowDirectorGlyphCircle(buf, x, color, active) {
-  circle(buf, x + 56, 156, 18, color, 0.3 + (active ? 0.24 : 0));
-}
-
-function drawShowDirectorGlyphBlock(buf, x, color, active) {
-  rect(buf, x + 32, 142, 44, 24, color, active ? 0.68 : 0.28);
-  rect(buf, x + 40, 172, 28, 5, [255, 255, 255], 0.22);
-}
-
-function drawShowDirectorGlyphCross(buf, x, color, active) {
-  line(buf, x + 34, 144, x + 78, 176, color, active ? 0.8 : 0.35);
-  line(buf, x + 78, 144, x + 34, 176, color, active ? 0.8 : 0.35);
-}
-
-const showDirectorGlyphs = [
-  drawShowDirectorGlyphCircle,
-  drawShowDirectorGlyphBlock,
-  drawShowDirectorGlyphCross,
-];
-
-function drawShowDirectorCard(buf, index, phase) {
-  const x = showDirectorCardX(index);
-  const active = index === phase;
-  const color = showDirectorColors[index];
-  rect(buf, x + 18, 72, 66, 6, [255, 255, 255], active ? 0.42 : 0.22);
-  rect(buf, x + 18, 94, 78, 5, color, active ? 0.82 : 0.36);
-  rect(buf, x + 18, 116, 52, 5, [255, 255, 255], active ? 0.3 : 0.14);
-  showDirectorGlyphs[index](buf, x, color, active);
-  if (active) glow(buf, x + 56, 126, 58, color, 0.28);
-}
-
-function drawShowDirectorProgress(buf, p, color) {
-  line(buf, 162, 126, 184, 126, [255, 255, 255], 0.18);
-  line(buf, 296, 126, 318, 126, [255, 255, 255], 0.18);
-  circle(buf, 72 + p * 336, 220, 5, color, 0.92);
-  rect(buf, 76, 218, 328, 5, [255, 255, 255], 0.13);
-  rect(buf, 76, 218, 328 * p, 5, color, 0.72);
-}
-
-function showDirectorPolicyFrame(t) {
-  const buf = baseFrame();
-  rect(buf, 30, 28, 420, 212, [14, 21, 34], 0.96);
-  rect(buf, 50, 50, 112, 154, [20, 30, 46], 0.94);
-  rect(buf, 184, 50, 112, 154, [20, 30, 46], 0.94);
-  rect(buf, 318, 50, 112, 154, [20, 30, 46], 0.94);
-  const phase = Math.floor((t * 1.45) % 3);
-  for (let i = 0; i < 3; i++) {
-    drawShowDirectorCard(buf, i, phase);
-  }
-  const p = smoothstep(0.08, 0.86, (t * 0.7) % 1);
-  drawShowDirectorProgress(buf, p, showDirectorColors[phase]);
-  return buf;
-}
-
 function nChannelDecksFrame(t) {
   const buf = baseFrame();
   const cut = Math.floor((t * 1.8) % 4);
@@ -3265,36 +3201,6 @@ function macroRecorderFrame(t) {
   const pulse = Math.sin(t * 9) * 0.5 + 0.5;
   circle(buf, 102, 78, 14, [255, 86, 134], 0.45 + pulse * 0.24);
   rect(buf, 74, 152, 58, 8, [255, 214, 86], 0.62);
-  return buf;
-}
-
-function twoProjectorFrame(t) {
-  const buf = baseFrame();
-  rect(buf, 34, 50, 176, 110, [16, 24, 38], 0.96);
-  rect(buf, 270, 50, 176, 110, [16, 24, 38], 0.96);
-  for (let i = 0; i < 28; i++) {
-    circle(
-      buf,
-      122 + Math.cos(i + t) * 58,
-      105 + Math.sin(i * 1.7 + t) * 38,
-      2,
-      hsv(i / 28 + t * 0.04, 0.7, 0.95),
-      0.72,
-    );
-    rect(
-      buf,
-      304 + (i % 7) * 17,
-      80 + Math.floor(i / 7) * 18,
-      12,
-      4,
-      [255, 255, 255],
-      0.18 + (i % 5 === 0 ? 0.28 : 0),
-    );
-  }
-  const p = (t * 0.45) % 1;
-  rect(buf, 86, 202, 308, 7, [255, 255, 255], 0.14);
-  rect(buf, 86, 202, 308 * p, 7, [57, 232, 190], 0.72);
-  line(buf, 210, 105, 270, 105, [255, 214, 86], 0.28 + 0.18 * Math.sin(t * 5));
   return buf;
 }
 
@@ -4328,7 +4234,6 @@ const clips = [
   ["recipe-bundle-publish-manifest.mp4", recipeBundlePublishFrame],
   ["readme-mermaid-docs.mp4", readmeMermaidFrame],
   ["watch-build-hot-reload.mp4", watchBuildHotReloadFrame],
-  ["show-director-policy-queue.mp4", showDirectorPolicyFrame],
   ["nchannel-decks-fx-send.mp4", nChannelDecksFrame],
   ["nchan-decks-fx-bus.mp4", nChanDecksFxBusFrame],
   ["td-learning-resources.mp4", learningResourcesFrame],
@@ -4352,7 +4257,6 @@ const clips = [
   ["transport-rest-cue.mp4", transportRestCueFrame],
   ["schedule-lobby-install.mp4", scheduleInstallFrame],
   ["macro-recorder-soundcheck.mp4", macroRecorderFrame],
-  ["ai-party-two-projector-rehearsal.mp4", twoProjectorFrame],
   ["repair-network-rollback.mp4", repairRollbackFrame],
   ["portable-tox-readme-package.mp4", portableToxReadmeFrame],
   ["layer-stack-mute-solo.mp4", layerStackFrame],

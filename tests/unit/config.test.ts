@@ -17,6 +17,8 @@ describe("loadConfig", () => {
     expect(config.transport).toBe("stdio");
     expect(config.logLevel).toBe("info");
     expect(config.requestTimeoutMs).toBe(10000);
+    expect(config.rawPython).toBe("off");
+    expect(config.toolProfile).toBe("safe");
     expect(config.llmTier).toBe("standard");
     expect(config.llmMaxSteps).toBe(8);
     expect(config.llmTemperature).toBe(0.4);
@@ -44,6 +46,40 @@ describe("loadConfig", () => {
 
   it("reads a bridge token from the environment", () => {
     expect(loadConfig({ TDMCP_BRIDGE_TOKEN: "s3cret" }).bridgeToken).toBe("s3cret");
+  });
+
+  it("allows bridge tokens only for valid loopback hosts by default", () => {
+    expect(
+      loadConfig({ TDMCP_BRIDGE_TOKEN: "s3cret", TDMCP_TD_HOST: "127.255.255.255" }).bridgeToken,
+    ).toBe("s3cret");
+    expect(loadConfig({ TDMCP_BRIDGE_TOKEN: "s3cret", TDMCP_TD_HOST: "[::1]" }).bridgeToken).toBe(
+      "s3cret",
+    );
+    expect(() =>
+      loadConfig({
+        TDMCP_BRIDGE_TOKEN: "s3cret",
+        TDMCP_TD_HOST: "127.999.999.999",
+      }),
+    ).toThrow(/Refusing to send TDMCP_BRIDGE_TOKEN/);
+  });
+
+  it("refuses to send an ambient bridge token to a non-loopback host by default", () => {
+    expect(() =>
+      loadConfig({
+        TDMCP_BRIDGE_TOKEN: "s3cret",
+        TDMCP_TD_HOST: "192.0.2.10",
+      }),
+    ).toThrow(/Refusing to send TDMCP_BRIDGE_TOKEN/);
+  });
+
+  it("allows remote bridge token forwarding with an explicit opt-in", () => {
+    const config = loadConfig({
+      TDMCP_BRIDGE_TOKEN: "s3cret",
+      TDMCP_TD_HOST: "192.0.2.10",
+      TDMCP_ALLOW_REMOTE_BRIDGE_TOKEN: "1",
+    });
+    expect(config.bridgeToken).toBe("s3cret");
+    expect(config.tdHost).toBe("192.0.2.10");
   });
 
   it("reads local LLM copilot knobs from the environment", () => {

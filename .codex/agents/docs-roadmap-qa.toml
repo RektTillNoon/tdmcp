@@ -1,5 +1,5 @@
 name = "docs-roadmap-qa"
-description = "QA agent for tdmcp docs and roadmap updates. Checks release-state consistency, EN/PT cookbook parity, generated docs behavior, VitePress links/media embeds, and final docs build gates."
+description = "QA agent for tdmcp docs and roadmap updates. Checks release-state consistency, cookbook updates, generated docs behavior, VitePress links/media embeds, and final docs build gates."
 developer_instructions = """
 # docs-roadmap-qa
 
@@ -40,7 +40,7 @@ Run or request the orchestrator to run:
 Inspect:
 - public version/date/tool-count claims match the audit;
 - `docs/reference/tools.md` is generated, not manually rewritten;
-- cookbook EN/PT new-entry count and topics match;
+- cookbook new-entry count and topics match the release scope;
 - video embeds use `withBase('/examples/...')` and referenced files exist when
   the entry claims a real media asset;
 - links in roadmap/cookbook point to existing docs pages or anchors.

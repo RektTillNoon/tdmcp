@@ -6,11 +6,12 @@
  * the others.
  *
  * Uses a hand-rolled JSON-RPC POST to `/mcp` (the Streamable HTTP MCP endpoint) because
- * it is trivially testable with msw and avoids an extra SSE session-setup round-trip for
+ * it is trivially testable with msw and avoids an extra session setup abstraction for
  * the one-shot invocation pattern.
  */
 
 import { z } from "zod";
+import { isLoopbackHost } from "../utils/network.js";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -77,6 +78,7 @@ export const FanoutArgsSchema = z.object({
   concurrency: z.number().int().min(0).default(0),
   format: z.enum(["json", "table"]).default("table"),
   failFast: z.boolean().default(false),
+  allowRemoteToken: z.boolean().default(false),
 });
 
 export type FanoutArgs = z.infer<typeof FanoutArgsSchema>;
@@ -134,6 +136,8 @@ function parseArgv(
       i++;
     } else if (flag === "--fail-fast") {
       raw.failFast = true;
+    } else if (flag === "--allow-remote-token") {
+      raw.allowRemoteToken = true;
     }
   }
 
@@ -148,6 +152,12 @@ function parseArgv(
     return { ok: false, message: `Invalid arguments: ${msg}` };
   }
   return { ok: true, args: result.data };
+}
+
+function remoteTokenTarget(args: FanoutArgs): string | undefined {
+  if (!args.token || args.allowRemoteToken) return undefined;
+  const target = args.targets.find((item) => !isLoopbackHost(item.host));
+  return target ? `${target.host}:${target.port}` : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -397,6 +407,14 @@ export async function runRemoteFanout(argv: string[], opts: FanoutOpts = {}): Pr
   }
 
   const { args: fanoutArgs } = parsed;
+  const unsafeTokenTarget = remoteTokenTarget(fanoutArgs);
+  if (unsafeTokenTarget) {
+    stderr.write(
+      `[tdmcp fanout] Refusing to send a bearer token to non-loopback target ${unsafeTokenTarget}. ` +
+        "Pass --allow-remote-token only after verifying every target is trusted.\n",
+    );
+    return 1;
+  }
   const startedAt = new Date().toISOString();
   const globalT0 = opts.now !== undefined ? opts.now() : Date.now();
 

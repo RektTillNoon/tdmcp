@@ -29,7 +29,7 @@ export interface InstallBridgeResult {
   textportCommand?: string;
   noPrefsTextportCommand?: string;
   verified?: boolean;
-  token?: string;
+  tokenProvided?: boolean;
   paletteDir?: string;
   palettePackageName?: string;
   palettePackageTextportCommand?: string;
@@ -106,8 +106,10 @@ export function runInstallBridge(
       `  You should see: [tdmcp] bridge running on port ${options.port} (/project1/tdmcp_bridge)`,
       "",
       "  ⚠ Security: the bridge runs arbitrary Python inside TouchDesigner and the",
-      "    Web Server DAT listens on all network interfaces with no auth. Only run it",
-      `    on a trusted network, or firewall port ${options.port} to localhost.`,
+      options.token
+        ? "    shared token was accepted for verification but is not printed in snippets."
+        : "    Web Server DAT listens on all network interfaces.",
+      `    Only run it on a trusted network, or firewall port ${options.port} to localhost.`,
       "",
       "  Prefer not to touch Preferences? Paste this in the Textport instead:",
       "",
@@ -120,10 +122,10 @@ export function runInstallBridge(
   if (options.token) {
     console.log(
       [
-        "  Auth: a shared bridge token was provided. Set the SAME value in TouchDesigner's",
-        "  environment BEFORE running the Textport command so the bridge enforces auth:",
-        "",
-        `    os.environ['TDMCP_BRIDGE_TOKEN'] = ${JSON.stringify(options.token)}`,
+        "  Auth: a shared bridge token was provided. It will be used for verification",
+        "  requests, but the raw token is intentionally not printed. Set the same",
+        "  TDMCP_BRIDGE_TOKEN in TouchDesigner's environment through your shell,",
+        "  launcher, or local secret file before enabling authenticated bridge use.",
         "",
       ].join("\n"),
     );
@@ -135,7 +137,7 @@ export function runInstallBridge(
     port: options.port,
     modulesDir: dest,
     ...commands,
-    ...(options.token ? { token: options.token } : {}),
+    ...(options.token ? { tokenProvided: true } : {}),
     ...palettePackageResultFields(options, palettePackageTextportCommand),
   };
   if (options.verify || options.wait) {
@@ -228,9 +230,12 @@ function isSafePalettePackageName(value: string): boolean {
 function buildTextportCommands(port: number, modulesDir: string): TextportCommands {
   return {
     textportCommand: `from mcp import install; ${installRunCall(port)}`,
-    noPrefsTextportCommand:
-      `import sys; sys.path.insert(0, ${JSON.stringify(modulesDir)})\n` +
+    noPrefsTextportCommand: [
+      `import sys; sys.path.insert(0, ${JSON.stringify(modulesDir)})`,
       `from mcp import install; ${installRunCall(port, modulesDir)}`,
+    ]
+      .filter(Boolean)
+      .join("\n"),
   };
 }
 

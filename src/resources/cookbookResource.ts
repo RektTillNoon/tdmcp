@@ -1,25 +1,18 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { firstVar, jsonContents, type ResourceRegistrar } from "./shared.js";
+import { jsonContents, type ResourceRegistrar } from "./shared.js";
 
 const moduleDir = dirname(fileURLToPath(import.meta.url));
 const MAX_PACKAGE_SEARCH_DEPTH = 8;
-
-export type CookbookLocale = "en" | "pt";
+const COOKBOOK_RELATIVE_PATH = "docs/guide/prompt-cookbook.md";
 
 export interface CookbookPayload {
-  locale: CookbookLocale;
   title: string;
   source: string;
   bytes: number;
   text: string;
   error?: string;
-}
-
-function cookbookRelativePath(locale: CookbookLocale): string {
-  return locale === "pt" ? "docs/pt/guide/prompt-cookbook.md" : "docs/guide/prompt-cookbook.md";
 }
 
 function packageRootFromModuleDir(startDir: string): string | undefined {
@@ -33,20 +26,21 @@ function packageRootFromModuleDir(startDir: string): string | undefined {
   return undefined;
 }
 
-export function cookbookPathFromModuleDir(locale: CookbookLocale, startDir: string): string {
-  const relative = cookbookRelativePath(locale);
+export function cookbookPathFromModuleDir(startDir: string): string {
   const packageRoot = packageRootFromModuleDir(startDir);
   const candidates = [
-    ...(packageRoot ? [resolve(packageRoot, relative)] : []),
-    resolve(startDir, "../../", relative),
-    resolve(startDir, "../", relative),
-    resolve(process.cwd(), relative),
+    ...(packageRoot ? [resolve(packageRoot, COOKBOOK_RELATIVE_PATH)] : []),
+    resolve(startDir, "../../", COOKBOOK_RELATIVE_PATH),
+    resolve(startDir, "../", COOKBOOK_RELATIVE_PATH),
+    resolve(process.cwd(), COOKBOOK_RELATIVE_PATH),
   ];
-  return candidates.find((candidate) => existsSync(candidate)) ?? candidates[0] ?? relative;
+  return (
+    candidates.find((candidate) => existsSync(candidate)) ?? candidates[0] ?? COOKBOOK_RELATIVE_PATH
+  );
 }
 
-function cookbookPath(locale: CookbookLocale): string {
-  return cookbookPathFromModuleDir(locale, moduleDir);
+function cookbookPath(): string {
+  return cookbookPathFromModuleDir(moduleDir);
 }
 
 function firstHeading(markdown: string, fallback: string): string {
@@ -59,25 +53,21 @@ function firstHeading(markdown: string, fallback: string): string {
   );
 }
 
-function fallbackTitle(locale: CookbookLocale): string {
-  return locale === "pt" ? "Livro de Receitas de Prompts" : "Prompt Cookbook";
+function fallbackTitle(): string {
+  return "Prompt Cookbook";
 }
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function readCookbookResourceFromPath(
-  locale: CookbookLocale,
-  source: string,
-): CookbookPayload {
+export function readCookbookResourceFromPath(source: string): CookbookPayload {
   let text: string;
   try {
     text = readFileSync(source, "utf8");
   } catch (error) {
     return {
-      locale,
-      title: fallbackTitle(locale),
+      title: fallbackTitle(),
       source,
       bytes: 0,
       text: "",
@@ -86,29 +76,27 @@ export function readCookbookResourceFromPath(
   }
 
   return {
-    locale,
-    title: firstHeading(text, fallbackTitle(locale)),
+    title: firstHeading(text, fallbackTitle()),
     source,
     bytes: Buffer.byteLength(text, "utf8"),
     text,
   };
 }
 
-export function readCookbookResource(locale: CookbookLocale = "en"): CookbookPayload {
-  return readCookbookResourceFromPath(locale, cookbookPath(locale));
+export function readCookbookResource(): CookbookPayload {
+  return readCookbookResourceFromPath(cookbookPath());
 }
 
 // The cookbook markdown is static content shipped with the package; cache the
-// resolved payload per-locale so each MCP resource read doesn't re-walk the
-// package root and re-read a 50+KB file from disk.
-const cookbookPayloadCache = new Map<CookbookLocale, CookbookPayload>();
+// resolved payload so each MCP resource read doesn't re-walk the package root
+// and re-read a 50+KB file from disk.
+let cookbookPayloadCache: CookbookPayload | undefined;
 
-function cachedCookbook(locale: CookbookLocale): CookbookPayload {
-  const hit = cookbookPayloadCache.get(locale);
-  if (hit) return hit;
-  const payload = readCookbookResource(locale);
+function cachedCookbook(): CookbookPayload {
+  if (cookbookPayloadCache) return cookbookPayloadCache;
+  const payload = readCookbookResource();
   // Only cache successful reads; if the file is missing in dev, keep retrying.
-  if (!payload.error) cookbookPayloadCache.set(locale, payload);
+  if (!payload.error) cookbookPayloadCache = payload;
   return payload;
 }
 
@@ -122,38 +110,6 @@ export const registerCookbookResource: ResourceRegistrar = (server) => {
         "The English prompt cookbook as Markdown, exposed as a resource for agents that want worked examples before building.",
       mimeType: "application/json",
     },
-    async (uri) => jsonContents(uri, cachedCookbook("en")),
-  );
-
-  const localized = new ResourceTemplate("tdmcp://cookbook/{locale}", {
-    list: async () => ({
-      resources: [
-        {
-          uri: "tdmcp://cookbook/en",
-          name: "Prompt cookbook (English)",
-          mimeType: "application/json",
-        },
-        {
-          uri: "tdmcp://cookbook/pt",
-          name: "Prompt cookbook (Portuguese)",
-          mimeType: "application/json",
-        },
-      ],
-    }),
-  });
-
-  server.registerResource(
-    "td-cookbook-localized",
-    localized,
-    {
-      title: "Localized prompt cookbook",
-      description: "Read the prompt cookbook in English (`en`) or Portuguese (`pt`).",
-      mimeType: "application/json",
-    },
-    async (uri, variables) => {
-      const raw = firstVar(variables.locale).toLowerCase();
-      const locale: CookbookLocale = raw === "pt" ? "pt" : "en";
-      return jsonContents(uri, cachedCookbook(locale));
-    },
+    async (uri) => jsonContents(uri, cachedCookbook()),
   );
 };

@@ -56,7 +56,3 @@ you can require a bearer token and disable the code-execution endpoints — see
 It pairs a real operator knowledge base with a bridge that executes inside
 TouchDesigner in a create → verify → preview loop — so the AI uses real operators
 and fixes its own mistakes instead of guessing.
-
-::: tip Portuguese
-This documentation is also available in Portuguese — [start here](/pt/).
-:::
